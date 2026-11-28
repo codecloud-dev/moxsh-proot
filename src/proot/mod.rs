@@ -3,7 +3,7 @@
 //! 目标：在无 root 的安卓上，通过 ptrace 用户态 syscall 拦截 + 路径翻译，
 //! 让完整 Linux 发行版（Ubuntu/Debian/Kali/Alpine + 自定义 rootfs）直接运行。
 //!
-//! **对齐上游 6.x（proot-me/proot；写作时上游 release 为 v5.4.1 / master 2026-09，
+//! **对齐上游 proot-me（v5.5.0 / master）（proot-me/proot；写作时上游 release 为 v5.4.1 / master 2026-09，
 //! 行为基线即任务口径的 6.1.0+ 行为线），不抄其代码，仅对齐行为**：
 //! - `-r`/`-R`：rootfs 隔离 + 推荐绑定集（见 [`translate::TranslateRules::with_recommended_bindings`]）
 //! - `-S`：`-0` + 最小绑定集（见 [`translate::TranslateRules::with_minimal_bindings`]）
@@ -24,33 +24,52 @@
 //! 本模块错误类型按 `thiserror` 的展开风格**手写** `Display`/`Error` 实现——
 //! 约束见 Cargo.toml：本阶段仅允许新增 `tar`/`flate2` 两个依赖，不引入 thiserror。
 
-pub mod cli;
 pub mod access;
 /// 后端基址单一来源。设备码、粉丝、商品授权等客户端共用，避免各自硬编码地址。
 pub mod backend;
 pub mod brand;
+pub mod cli;
 pub mod console;
 /// 终端「惊喜体验」三件套：时间上下文感知 / 古诗 / 彩蛋（#450）。
 /// 供 TUI 欢迎屏与 `mox-proot-distro time` 子命令复用，单一来源。
 pub mod delight;
-/// 语义色板 / Design Tokens：CLI ANSI 与 TUI ratatui 共用一份色值定义。
-pub mod palette;
+pub mod device_claim;
+/// 设备码授权（RFC 8628）：**无 feature 门禁**。
+/// 只依赖系统 curl + 手写 JSON 提取，默认发布的 `mox-proot` / `mox-proot-distro`
+/// 因此也带 `login` 子命令；此前被 `tui` 门禁挡住，等于后端从未对正式产物开放。
+/// 二维码渲染在无 tui 时降级为「URL + 验证码」纯文本，功能不受影响。
+pub mod device_code;
 pub mod distro;
+pub mod doctor;
 pub mod elf;
 pub mod fan;
 pub mod launcher;
 pub mod links;
 pub mod locale;
 pub mod net;
+/// 语义色板 / Design Tokens：CLI ANSI 与 TUI ratatui 共用一份色值定义。
+pub mod palette;
+/// 端口转发助手：探测容器服务端口 + 生成手机本地访问地址（PRoot 共享网络栈，
+/// 无需真转发进程）。对标 portmapper 的可达性体验。
+pub mod port_forward;
 pub mod ptrace;
-pub mod seccomp;
+/// 终端半块二维码：依赖 `qrcode` crate，仍由 `tui` feature 门控，不污染 NDK 构建。
+#[cfg(feature = "tui")]
+pub mod qrcode_term;
 pub mod recipe;
 /// 付费配方脚本的内嵌混淆存储，磁盘不留明文。
 /// 仅在门禁通过后由 [`recipe`] 在内存解码使用。
 pub mod recipe_paid;
+/// 配方 dry-run / 差异预览：静态分析脚本意图 + SHA-256 摘要，不执行。
+pub mod recipe_plan;
+/// 配方分享：生成可复制的 mx: 启动 + apply 命令（复用已有短链与官网导航页）。
+pub mod recipe_share;
 pub mod redeem;
 pub mod script;
+pub mod seccomp;
 pub mod settings;
+/// 容器秒级快照 / 克隆：hardlink 复制 + 原子回滚（复用 restore 的暂存切换原语）。
+pub mod snapshot;
 pub mod symlink_fix;
 pub mod translate;
 /// TUI 控制台（0.4.0，roadmap §6）：ratatui 第三二进制 `mox-proot-tui` 与
@@ -59,15 +78,6 @@ pub mod translate;
 /// 仅 `tui` feature 启用，不污染 Android NDK 构建。
 #[cfg(feature = "tui")]
 pub mod tui;
-/// 终端半块二维码：依赖 `qrcode` crate，仍由 `tui` feature 门控，不污染 NDK 构建。
-#[cfg(feature = "tui")]
-pub mod qrcode_term;
-/// 设备码授权（RFC 8628）：**无 feature 门禁**。
-/// 只依赖系统 curl + 手写 JSON 提取，默认发布的 `mox-proot` / `mox-proot-distro`
-/// 因此也带 `login` 子命令；此前被 `tui` 门禁挡住，等于后端从未对正式产物开放。
-/// 二维码渲染在无 tui 时降级为「URL + 验证码」纯文本，功能不受影响。
-pub mod device_code;
-pub mod device_claim;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -233,7 +243,8 @@ pub fn translate_selftest() -> usize {
 
     // 12) host → guest：rootfs 反解。
     let r = TranslateRules::with_distro_defaults(rf);
-    pass += (r.host_to_guest(&rf.join("etc/os-release")).as_deref() == Some("/etc/os-release")) as usize;
+    pass += (r.host_to_guest(&rf.join("etc/os-release")).as_deref() == Some("/etc/os-release"))
+        as usize;
 
     // 13) host → guest：绑定反向。
     pass += (r.host_to_guest(Path::new("/dev/null")).as_deref() == Some("/dev/null")) as usize;
@@ -242,7 +253,9 @@ pub fn translate_selftest() -> usize {
     let mut r = TranslateRules::new(rf);
     r.add_binding_no_isolate("/sdcard", "/storage/emulated/0");
     let fwd = r.guest_to_host("/sdcard/x") == Path::new("/storage/emulated/0/x");
-    let back = r.host_to_guest(Path::new("/storage/emulated/0/x")).is_none();
+    let back = r
+        .host_to_guest(Path::new("/storage/emulated/0/x"))
+        .is_none();
     pass += (fwd && back) as usize;
 
     pass
@@ -268,7 +281,7 @@ pub struct ProotConfig {
     /// 宿主侧 rootfs 根目录（发行版解压位置）。
     pub rootfs: PathBuf,
     /// 绑定挂载表，元素为 `(guest, host)`；**顺序即优先级**：同前缀冲突时后绑定优先
-    /// （对齐上游 6.x：绑定栈后入先匹配）。
+    /// （对齐上游 proot-me（v5.5.0 / master）：绑定栈后入先匹配）。
     pub bindings: Vec<(String, String)>,
     /// 是否启用 fake root（`-0`）。
     pub fake_root: bool,
@@ -329,7 +342,7 @@ impl ProotConfig {
     /// 上游 `-R` 等价：rootfs + 推荐绑定集（含宿主 etc 元文件与 $HOME）。
     pub fn with_recommended_bindings(rootfs: &Path) -> ProotConfig {
         let mut cfg = ProotConfig::with_distro_defaults(rootfs);
-        // 对齐上游 6.x -R 手册绑定清单（etc 元文件使 guest 能读到宿主用户/网络配置）。
+        // 对齐上游 proot-me（v5.5.0 / master） -R 手册绑定清单（etc 元文件使 guest 能读到宿主用户/网络配置）。
         for f in [
             "/etc/host.conf",
             "/etc/hosts",
@@ -455,9 +468,7 @@ mod env_command_tests {
     }
 
     fn get<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
-        env.iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 
     fn tmp_rootfs(tag: &str) -> std::path::PathBuf {
@@ -470,10 +481,11 @@ mod env_command_tests {
     /// 默认四项齐全（清掉宿主 LANG/TERM 家族后断言引擎默认值本身）。
     #[test]
     fn env_command_defaults_present() {
-        let saved: Vec<(String, Option<std::ffi::OsString>)> = ["LANG", "LC_ALL", "LC_CTYPE", "TERM"]
-            .iter()
-            .map(|k| (k.to_string(), std::env::var_os(k)))
-            .collect();
+        let saved: Vec<(String, Option<std::ffi::OsString>)> =
+            ["LANG", "LC_ALL", "LC_CTYPE", "TERM"]
+                .iter()
+                .map(|k| (k.to_string(), std::env::var_os(k)))
+                .collect();
         for (k, _) in &saved {
             std::env::remove_var(k);
         }

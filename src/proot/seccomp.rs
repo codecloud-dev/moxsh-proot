@@ -14,7 +14,7 @@
 //!   tracer 端无法感知子进程 seccomp 是否真的装上了，故采用 fail-loud 而非
 //!   fail-silent，避免隔离悄悄失效。
 //!
-//! # 与上游 proot 6.x 一致的设计
+//! # 与上游 proot-me（v5.5.0 / master） 一致的设计
 //! - BPF 只盯 syscall 号（`seccomp_data.nr`）；拦截号 → `RET_TRACE`，其余
 //!   → `RET_ALLOW`；并先校验 `arch` 防止 x32 ABI 号段（0x40000000+）误判。
 //! - `SECCOMP_RET_TRACE` 在 syscall **入口**产生一次 `PTRACE_EVENT_SECCOMP`
@@ -107,22 +107,57 @@ pub(crate) fn build_filter(intercepted: &[u32]) -> Vec<SockFilter> {
     let k = intercepted.len();
     let mut f = Vec::with_capacity(4 + k + 2);
     // 0: 取 arch
-    f.push(SockFilter { code: BPF_LD | BPF_W | BPF_ABS, jt: 0, jf: 0, k: SECCOMP_DATA_ARCH_OFFSET });
+    f.push(SockFilter {
+        code: BPF_LD | BPF_W | BPF_ABS,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_DATA_ARCH_OFFSET,
+    });
     // 1: arch 命中 → jt=1 跳到下条 LD nr（越过 RET ALLOW）；否则 jf=0 落到 RET ALLOW
-    f.push(SockFilter { code: BPF_JMP | BPF_JEQ | BPF_K, jt: 1, jf: 0, k: AUDIT_ARCH });
+    f.push(SockFilter {
+        code: BPF_JMP | BPF_JEQ | BPF_K,
+        jt: 1,
+        jf: 0,
+        k: AUDIT_ARCH,
+    });
     // 2: arch 不匹配 → 放行
-    f.push(SockFilter { code: BPF_RET | BPF_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW });
+    f.push(SockFilter {
+        code: BPF_RET | BPF_K,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_RET_ALLOW,
+    });
     // 3: 取 syscall 号
-    f.push(SockFilter { code: BPF_LD | BPF_W | BPF_ABS, jt: 0, jf: 0, k: SECCOMP_DATA_NR_OFFSET });
+    f.push(SockFilter {
+        code: BPF_LD | BPF_W | BPF_ABS,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_DATA_NR_OFFSET,
+    });
     // 4..K-1: 拦截号 → RET TRACE（jt = 距 RET TRACE 的指令数）
     for (i, &nr) in intercepted.iter().enumerate() {
         let jt = (k - i) as u8; // (4+K+1) - (4+i) - 1 = K - i
-        f.push(SockFilter { code: BPF_JMP | BPF_JEQ | BPF_K, jt, jf: 0, k: nr });
+        f.push(SockFilter {
+            code: BPF_JMP | BPF_JEQ | BPF_K,
+            jt,
+            jf: 0,
+            k: nr,
+        });
     }
     // K: 未命中 → 放行
-    f.push(SockFilter { code: BPF_RET | BPF_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW });
+    f.push(SockFilter {
+        code: BPF_RET | BPF_K,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_RET_ALLOW,
+    });
     // K+1: 命中拦截号 → TRACE（tracer 收 PTRACE_EVENT_SECCOMP）
-    f.push(SockFilter { code: BPF_RET | BPF_K, jt: 0, jf: 0, k: SECCOMP_RET_TRACE });
+    f.push(SockFilter {
+        code: BPF_RET | BPF_K,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_RET_TRACE,
+    });
     f
 }
 

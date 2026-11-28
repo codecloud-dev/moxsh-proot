@@ -1,0 +1,293 @@
+//! `mox-proot doctor` —— 环境自检与修复建议（对标 distrobox init）。
+//!
+//! 纯只读：不改动系统状态，只读 /proc 与环境变量。输出可直接贴进 issue。
+//! 平台无关：在 Android/Termux 上某些 /proc 项不可读，按「未知」处理而非报错。
+
+use std::env;
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStatus {
+    Ok,
+    Warn,
+    Fail,
+    Unknown,
+}
+
+impl CheckStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            CheckStatus::Ok => "✓",
+            CheckStatus::Warn => "!",
+            CheckStatus::Fail => "✗",
+            CheckStatus::Unknown => "?",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub name: &'static str,
+    pub status: CheckStatus,
+    pub detail: String,
+    pub fix: Option<&'static str>,
+}
+
+fn read_first_line(path: &str) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+}
+
+/// 内核版本：解析 major.minor，user namespace 需要 >= 3.8。
+fn check_kernel() -> Check {
+    match read_first_line("/proc/version") {
+        Some(v) => {
+            let nums: Vec<u32> = v
+                .split_whitespace()
+                .flat_map(|w| {
+                    w.chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect::<String>()
+                        .parse::<u32>()
+                        .ok()
+                })
+                .collect();
+            // /proc/version 形如 "Linux version 6.6.117-..."，第一个数字通常是 major。
+            let major = nums.first().copied().unwrap_or(0);
+            if major >= 4 {
+                Check {
+                    name: "内核版本",
+                    status: CheckStatus::Ok,
+                    detail: v,
+                    fix: None,
+                }
+            } else if major >= 3 {
+                Check {
+                    name: "内核版本",
+                    status: CheckStatus::Warn,
+                    detail: v,
+                    fix: Some("user namespace 需 Linux >= 3.8；建议升级内核"),
+                }
+            } else {
+                Check {
+                    name: "内核版本",
+                    status: CheckStatus::Fail,
+                    detail: v,
+                    fix: Some("内核过旧，mox-proot 依赖 user namespace（Linux >= 3.8）"),
+                }
+            }
+        }
+        None => Check {
+            name: "内核版本",
+            status: CheckStatus::Unknown,
+            detail: "无法读取 /proc/version".into(),
+            fix: None,
+        },
+    }
+}
+
+/// user namespace：Android 需 kernel 开启 CONFIG_USER_NS；读 /proc/self/ns/user 存在性近似判断。
+fn check_user_ns() -> Check {
+    let present = Path::new("/proc/self/ns/user").exists();
+    let enabled = read_first_line("/proc/sys/kernel/unprivileged_userns_clone")
+        .and_then(|s| s.parse::<u8>().ok())
+        .map(|v| v == 1);
+    match (present, enabled) {
+        (false, _) => Check {
+            name: "user namespace",
+            status: CheckStatus::Warn,
+            detail: "/proc/self/ns/user 不可见".into(),
+            fix: Some("内核可能未开启 CONFIG_USER_NS；需 root 设备或换支持的内核"),
+        },
+        (true, Some(false)) => Check {
+            name: "user namespace",
+            status: CheckStatus::Warn,
+            detail: "unprivileged_userns_clone=0".into(),
+            fix: Some("sysctl kernel.unprivileged_userns_clone=1（需 root）"),
+        },
+        _ => Check {
+            name: "user namespace",
+            status: CheckStatus::Ok,
+            detail: "可用".into(),
+            fix: None,
+        },
+    }
+}
+
+/// seccomp：加速器需内核 seccomp；诊断模式下自动让位（见 ptrace.rs）。
+fn check_seccomp() -> Check {
+    let supported = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.starts_with("Seccomp:"))
+            .map(str::to_string)
+    });
+    match supported {
+        Some(line) => {
+            let val = line.split_whitespace().nth(1).unwrap_or("0");
+            if val == "0" {
+                Check {
+                    name: "seccomp",
+                    status: CheckStatus::Warn,
+                    detail: "进程未处于 seccomp 模式（加速器仍可用）".into(),
+                    fix: None,
+                }
+            } else {
+                Check {
+                    name: "seccomp",
+                    status: CheckStatus::Ok,
+                    detail: format!("Seccomp 模式 {}", val),
+                    fix: None,
+                }
+            }
+        }
+        None => Check {
+            name: "seccomp",
+            status: CheckStatus::Unknown,
+            detail: "无法读取 Seccomp 状态".into(),
+            fix: None,
+        },
+    }
+}
+
+/// binfmt_misc：非必需，但影响直接执行异构 arch 二进制。
+fn check_binfmt() -> Check {
+    let mounted = Path::new("/proc/sys/fs/binfmt_misc").exists();
+    if mounted {
+        Check {
+            name: "binfmt_misc",
+            status: CheckStatus::Ok,
+            detail: "已挂载（可直跑异构 arch）".into(),
+            fix: None,
+        }
+    } else {
+        Check {
+            name: "binfmt_misc",
+            status: CheckStatus::Warn,
+            detail: "未挂载（非必需）".into(),
+            fix: Some("仅异架构 rootfs 需要；常规用法可忽略"),
+        }
+    }
+}
+
+/// rootfs 完整性：给定根目录，检查容器目录与关键 /bin/sh 是否存在。
+fn check_rootfs(root: &Path) -> Check {
+    let containers = root.join("containers");
+    if !containers.exists() {
+        return Check {
+            name: "rootfs 目录",
+            status: CheckStatus::Warn,
+            detail: format!("{} 不存在（尚未安装任何发行版）", containers.display()),
+            fix: Some("先运行 mox-proot-distro install <id>"),
+        };
+    }
+    // 至少有一个容器
+    let any = fs::read_dir(&containers)
+        .ok()
+        .map(|mut d| d.next().is_some())
+        .unwrap_or(false);
+    if !any {
+        Check {
+            name: "rootfs 目录",
+            status: CheckStatus::Warn,
+            detail: "containers/ 为空".into(),
+            fix: Some("mox-proot-distro install <id>"),
+        }
+    } else {
+        Check {
+            name: "rootfs 目录",
+            status: CheckStatus::Ok,
+            detail: format!("{} 存在且有容器", containers.display()),
+            fix: None,
+        }
+    }
+}
+
+/// SHELL 环境变量：ptrace 默认命令读它（极简 rootfs 无 /bin/sh 时更要用）。
+fn check_shell() -> Check {
+    match env::var("SHELL") {
+        Ok(s) if !s.is_empty() => Check {
+            name: "SHELL",
+            status: CheckStatus::Ok,
+            detail: s,
+            fix: None,
+        },
+        _ => Check {
+            name: "SHELL",
+            status: CheckStatus::Warn,
+            detail: "未设置 SHELL".into(),
+            fix: Some("export SHELL=/bin/sh（否则默认命令可能落到不存在的 shell）"),
+        },
+    }
+}
+
+/// 执行全部检查，返回报告文本（可直接贴 issue）。
+pub fn run(root: &Path) -> String {
+    let checks = [
+        check_kernel(),
+        check_user_ns(),
+        check_seccomp(),
+        check_binfmt(),
+        check_rootfs(root),
+        check_shell(),
+    ];
+    let mut out = String::from("# mox-proot doctor 体检报告\n\n");
+    for c in &checks {
+        out.push_str(&format!(
+            "- [{}] **{}**: {}",
+            c.status.label(),
+            c.name,
+            c.detail
+        ));
+        if let Some(fix) = c.fix {
+            out.push_str(&format!("\n  - 修复建议: {}", fix));
+        }
+        out.push('\n');
+    }
+    let fails = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Fail)
+        .count();
+    let warns = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Warn)
+        .count();
+    out.push_str(&format!(
+        "\n小结: {} 项失败 / {} 项警告 / {} 项通过。\n",
+        fails,
+        warns,
+        checks.len() - fails - warns
+    ));
+    if fails > 0 {
+        out.push_str("有失败项，mox-proot 可能无法启动容器；请按上面的修复建议处理后重试。\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_labels() {
+        assert_eq!(CheckStatus::Ok.label(), "✓");
+        assert_eq!(CheckStatus::Fail.label(), "✗");
+    }
+
+    #[test]
+    fn doctor_runs_without_panic() {
+        let out = run(Path::new("/nonexistent-mox-proot-root"));
+        assert!(out.contains("mox-proot doctor"));
+        assert!(out.contains("rootfs"));
+        assert!(out.contains("小结"));
+    }
+
+    #[test]
+    fn check_shell_handles_empty_env() {
+        // 不假设运行环境一定有 SHELL；只验证返回结构完整。
+        let c = check_shell();
+        assert!(!c.name.is_empty());
+        assert!(!c.detail.is_empty());
+    }
+}

@@ -3,7 +3,7 @@
 //! 这是 PRoot 的核心：把"发行版视角"（guest）的路径映射到"安卓真实"（host）
 //! 路径，以及反向还原（用于 getcwd/readlink/argv[0] 等返回值改写）。
 //!
-//! 语义对齐上游 6.x（proot-me/proot）：
+//! 语义对齐上游 proot-me（v5.5.0 / master）（proot-me/proot）：
 //! - 绑定表"后绑定优先"；工程上取"最长前缀优先、同长时后绑定覆盖先绑定"，
 //!   兼容 proot-distro 默认集（/dev 与 /dev/urandom 无冲突场景）。
 //! - 绑定 guest 端 `!` 前缀 = "不隔离"（no-isolate）：正向映射生效，
@@ -282,7 +282,11 @@ impl TranslateRules {
         if let Some(b) = best {
             let hcomps = split_comps(&b.host);
             let rest = strip_prefix_comps(&comps, &hcomps).unwrap_or(&[] as &[String]);
-            return Some(join_path(&b.guest, &make_rel(rest)).to_string_lossy().into_owned());
+            return Some(
+                join_path(&b.guest, &make_rel(rest))
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
 
         // 2) rootfs 前缀反去：rootfs/usr/bin → /usr/bin；rootfs 本身 → /。
@@ -313,9 +317,8 @@ impl TranslateRules {
             return FakeRootAction::PassThrough;
         }
         let owner = comps[1].as_str();
-        let is_pid = owner == "self"
-            || owner == "thread-self"
-            || owner.chars().all(|c| c.is_ascii_digit());
+        let is_pid =
+            owner == "self" || owner == "thread-self" || owner.chars().all(|c| c.is_ascii_digit());
         if !is_pid {
             return FakeRootAction::PassThrough;
         }
@@ -374,8 +377,7 @@ impl TranslateRules {
             return Some(comps.iter().map(|s| s.as_str()).collect());
         }
         let rcomps = split_comps(&self.rootfs);
-        strip_prefix_comps(comps, &rcomps)
-            .map(|rest| rest.iter().map(|s| s.as_str()).collect())
+        strip_prefix_comps(comps, &rcomps).map(|rest| rest.iter().map(|s| s.as_str()).collect())
     }
 
     /// 公开判定：该绝对（宿主）路径是否落在 rootfs 前缀内。
@@ -595,9 +597,18 @@ mod tests {
     #[test]
     fn fake_root_proc_status() {
         let r = rules(); // with_distro_defaults 已开 fake_root
-        assert_eq!(r.apply_fake_root("/proc/self/status"), FakeRootAction::FakeProcId);
-        assert_eq!(r.apply_fake_root("/proc/1234/stat"), FakeRootAction::FakeProcId);
-        assert_eq!(r.apply_fake_root("/proc/self/uid_map"), FakeRootAction::FakeProcMap);
+        assert_eq!(
+            r.apply_fake_root("/proc/self/status"),
+            FakeRootAction::FakeProcId
+        );
+        assert_eq!(
+            r.apply_fake_root("/proc/1234/stat"),
+            FakeRootAction::FakeProcId
+        );
+        assert_eq!(
+            r.apply_fake_root("/proc/self/uid_map"),
+            FakeRootAction::FakeProcMap
+        );
     }
 
     /// 10. fake root 关闭或非身份路径：透传。
@@ -605,10 +616,19 @@ mod tests {
     fn fake_root_passthrough() {
         let mut r = rules();
         r.set_fake_root(false);
-        assert_eq!(r.apply_fake_root("/proc/self/status"), FakeRootAction::PassThrough);
-        assert_eq!(r.apply_fake_root("/etc/passwd"), FakeRootAction::PassThrough);
+        assert_eq!(
+            r.apply_fake_root("/proc/self/status"),
+            FakeRootAction::PassThrough
+        );
+        assert_eq!(
+            r.apply_fake_root("/etc/passwd"),
+            FakeRootAction::PassThrough
+        );
         // /proc 顶层（无 pid 段）不伪装——对齐上游 #438 修复的顶层 /proc 条目语义。
-        assert_eq!(r.apply_fake_root("/proc/mounts"), FakeRootAction::PassThrough);
+        assert_eq!(
+            r.apply_fake_root("/proc/mounts"),
+            FakeRootAction::PassThrough
+        );
     }
 
     /// 11. host → guest：rootfs 下路径反解为 guest 绝对路径。
@@ -622,7 +642,9 @@ mod tests {
             Some("/etc/os-release".to_string())
         );
         assert_eq!(
-            r.host_to_guest(Path::new("/data/data/com.mox-proot/containers/ubuntu/rootfs")),
+            r.host_to_guest(Path::new(
+                "/data/data/com.mox-proot/containers/ubuntu/rootfs"
+            )),
             Some("/".to_string())
         );
     }
@@ -631,7 +653,10 @@ mod tests {
     #[test]
     fn host_to_guest_binding() {
         let r = rules();
-        assert_eq!(r.host_to_guest(Path::new("/dev/null")), Some("/dev/null".to_string()));
+        assert_eq!(
+            r.host_to_guest(Path::new("/dev/null")),
+            Some("/dev/null".to_string())
+        );
     }
 
     /// 13. `!` 不隔离绑定：正向映射生效、反向不还原（guest 看到宿主真实属性）。
@@ -644,7 +669,10 @@ mod tests {
             PathBuf::from("/storage/emulated/0/DCIM/a.jpg")
         );
         // 不隔离：反向不还原。
-        assert_eq!(r.host_to_guest(Path::new("/storage/emulated/0/DCIM/a.jpg")), None);
+        assert_eq!(
+            r.host_to_guest(Path::new("/storage/emulated/0/DCIM/a.jpg")),
+            None
+        );
     }
 
     /// 14. `..` 规范化：/usr/../etc 折叠为 /etc 后落 rootfs。
@@ -670,7 +698,26 @@ mod tests {
     #[test]
     fn proc_self_exe_through_binding() {
         let r = rules();
-        assert_eq!(r.guest_to_host("/proc/self/exe"), PathBuf::from("/proc/self/exe"));
+        assert_eq!(
+            r.guest_to_host("/proc/self/exe"),
+            PathBuf::from("/proc/self/exe")
+        );
+    }
+
+    /// 16b. /proc/self/fd/N 脱敏（文心审计项，代码已覆盖，测试固化）：
+    /// readlink `/proc/self/fd/N` 返回宿主真实路径（fd 指向 rootfs 内文件），
+    /// exit 阶段经 `handle_exit_restore` 的 host_to_guest 反推回 guest 视角，
+    /// 不把宿主绝对路径（如 /data/data/.../rootfs/home）泄漏给 guest。
+    #[test]
+    fn proc_self_fd_target_de_translated() {
+        let rf = std::env::temp_dir().join("mox-proot-test-fd-detranslate");
+        let r = TranslateRules::new(&rf);
+        let host_target = rf.join("home/user/secret.txt");
+        // host→guest 反推：rootfs 前缀被剥离，guest 看到 /home/user/secret.txt。
+        assert_eq!(
+            r.host_to_guest(&host_target),
+            Some("/home/user/secret.txt".to_string())
+        );
     }
 
     /// 17. host → guest 无关路径返回 None（调用方透传）。
@@ -699,7 +746,10 @@ mod tests {
     fn rootfs_slash_trivial() {
         let r = TranslateRules::new(Path::new("/"));
         assert_eq!(r.guest_to_host("/usr/bin"), PathBuf::from("/usr/bin"));
-        assert_eq!(r.host_to_guest(Path::new("/usr/bin")), Some("/usr/bin".to_string()));
+        assert_eq!(
+            r.host_to_guest(Path::new("/usr/bin")),
+            Some("/usr/bin".to_string())
+        );
     }
 
     /// 20. 同长绑定覆盖在最长前缀选择中依然成立（两绑定不同 guest 但与目标同长前缀）。

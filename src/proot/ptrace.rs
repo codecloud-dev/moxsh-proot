@@ -1,6 +1,6 @@
 //! ptrace 系统调用拦截器（PRoot 引擎执行核心）。
 //!
-//! 工作模型（对齐上游 6.x，proot-me/proot）：
+//! 工作模型（对齐上游 proot-me（v5.5.0 / master），proot-me/proot）：
 //! 1. 子进程 `PTRACE_TRACEME` + `execve`，父进程成为 tracer；
 //! 2. 设置 `PTRACE_O_TRACESYSGOOD | TRACEFORK | TRACEVFORK | TRACECLONE | TRACEEXEC`，
 //!    后四者保证 fork/vfork/clone 出的孙进程自动进入跟踪树（多进程发行版必需）；
@@ -429,69 +429,69 @@ impl SyscallPlan {
 pub(crate) fn to_internal_nr(nr: u64) -> Option<u64> {
     use sysnr::*;
     Some(match nr {
-        2 => OPEN,             // open（x86_64 独有老接口；musl loader 实测走它）
-        4 => STAT,             // stat（x86_64 老接口；musl stat() 直发）
-        5 => FSTAT,            // fstat（fd 形，无路径；计划直通，建档供将来）
-        6 => LSTAT,            // lstat（x86_64 老接口；musl lstat() 直发）
-        82 => RENAME,          // rename 老接口（glibc x86_64 可能直发）
-        83 => MKDIR,           // mkdir 老接口
-        84 => RMDIR,           // rmdir 老接口
-        21 => ACCESS,          // access 老接口
-        86 => LINK,            // link 老接口
-        87 => UNLINK,          // unlink 老接口（musl x86_64 直发）
-        88 => SYMLINK,         // symlink 老接口
-        133 => MKNOD,          // mknod 老接口
-        90 => CHMOD,           // chmod 老接口
-        91 => FCHMOD,          // fchmod（fd 形无路径；计划直通）
-        92 => CHOWN,           // chown 老接口（glibc x86_64 直发）
-        94 => LCHOWN,          // lchown 老接口
-        235 => UTIMES,         // utimes 老接口
-        261 => FUTIMESAT,      // futimesat 老接口
-        268 => FCHMODAT,       // fchmodat
-        280 => UTIMENSAT,      // utimensat
-        39 => GETPID,          // getpid
-        56 => CLONE,           // clone
-        59 => EXECVE,          // execve
-        76 => TRUNCATE,        // truncate
-        79 => GETCWD,          // getcwd
-        80 => CHDIR,           // chdir
-        89 => READLINK,        // readlink
-        93 => FCHOWN,          // fchown
-        257 => OPENAT,         // openat
-        258 => MKDIRAT,        // mkdirat
-        259 => MKNODAT,        // mknodat
-        260 => FCHOWNAT,       // fchownat
-        262 => NEWFSTATAT,     // newfstatat
-        263 => UNLINKAT,       // unlinkat
-        264 => RENAMEAT,       // renameat
-        265 => LINKAT,         // linkat
-        266 => SYMLINKAT,      // symlinkat
-        267 => READLINKAT,     // readlinkat
-        297 => FACCESSAT,      // faccessat
-        316 => RENAMEAT2,      // renameat2
-        322 => EXECVEAT,       // execveat
-        332 => STATX,          // statx
-        165 => MOUNT,          // mount（source/target 双路径）
-        52 => UMOUNT2,         // umount2（target 路径）
+        2 => OPEN,                // open（x86_64 独有老接口；musl loader 实测走它）
+        4 => STAT,                // stat（x86_64 老接口；musl stat() 直发）
+        5 => FSTAT,               // fstat（fd 形，无路径；计划直通，建档供将来）
+        6 => LSTAT,               // lstat（x86_64 老接口；musl lstat() 直发）
+        82 => RENAME,             // rename 老接口（glibc x86_64 可能直发）
+        83 => MKDIR,              // mkdir 老接口
+        84 => RMDIR,              // rmdir 老接口
+        21 => ACCESS,             // access 老接口
+        86 => LINK,               // link 老接口
+        87 => UNLINK,             // unlink 老接口（musl x86_64 直发）
+        88 => SYMLINK,            // symlink 老接口
+        133 => MKNOD,             // mknod 老接口
+        90 => CHMOD,              // chmod 老接口
+        91 => FCHMOD,             // fchmod（fd 形无路径；计划直通）
+        92 => CHOWN,              // chown 老接口（glibc x86_64 直发）
+        94 => LCHOWN,             // lchown 老接口
+        235 => UTIMES,            // utimes 老接口
+        261 => FUTIMESAT,         // futimesat 老接口
+        268 => FCHMODAT,          // fchmodat
+        280 => UTIMENSAT,         // utimensat
+        39 => GETPID,             // getpid
+        56 => CLONE,              // clone
+        59 => EXECVE,             // execve
+        76 => TRUNCATE,           // truncate
+        79 => GETCWD,             // getcwd
+        80 => CHDIR,              // chdir
+        89 => READLINK,           // readlink
+        93 => FCHOWN,             // fchown
+        257 => OPENAT,            // openat
+        258 => MKDIRAT,           // mkdirat
+        259 => MKNODAT,           // mknodat
+        260 => FCHOWNAT,          // fchownat
+        262 => NEWFSTATAT,        // newfstatat
+        263 => UNLINKAT,          // unlinkat
+        264 => RENAMEAT,          // renameat
+        265 => LINKAT,            // linkat
+        266 => SYMLINKAT,         // symlinkat
+        267 => READLINKAT,        // readlinkat
+        297 => FACCESSAT,         // faccessat
+        316 => RENAMEAT2,         // renameat2
+        322 => EXECVEAT,          // execveat
+        332 => STATX,             // statx
+        165 => MOUNT,             // mount（source/target 双路径）
+        52 => UMOUNT2,            // umount2（target 路径）
         303 => NAME_TO_HANDLE_AT, // name_to_handle_at（path 句柄泄露面）
-        231 => EXIT_GROUP,     // exit_group
-        102 => GETUID,         // getuid
-        104 => GETGID,         // getgid
-        105 => SETUID,         // setuid
-        106 => SETGID,         // setgid
-        107 => GETEUID,        // geteuid
-        108 => GETEGID,        // getegid
-        113 => SETREUID,       // setreuid
-        114 => SETREGID,       // setregid
-        115 => GETGROUPS,      // getgroups
-        116 => SETGROUPS,      // setgroups
-        117 => SETRESUID,      // setresuid
-        118 => GETRESUID,      // getresuid
-        119 => SETRESGID,      // setresgid
-        120 => GETRESGID,      // getresgid
-        122 => SETFSUID,       // setfsuid
-        123 => SETFSGID,       // setfsgid
-        _ => return None, // 未列入：本平台此号不拦（防跨架构编号误判）
+        231 => EXIT_GROUP,        // exit_group
+        102 => GETUID,            // getuid
+        104 => GETGID,            // getgid
+        105 => SETUID,            // setuid
+        106 => SETGID,            // setgid
+        107 => GETEUID,           // geteuid
+        108 => GETEGID,           // getegid
+        113 => SETREUID,          // setreuid
+        114 => SETREGID,          // setregid
+        115 => GETGROUPS,         // getgroups
+        116 => SETGROUPS,         // setgroups
+        117 => SETRESUID,         // setresuid
+        118 => GETRESUID,         // getresuid
+        119 => SETRESGID,         // setresgid
+        120 => GETRESGID,         // getresgid
+        122 => SETFSUID,          // setfsuid
+        123 => SETFSGID,          // setfsgid
+        _ => return None,         // 未列入：本平台此号不拦（防跨架构编号误判）
     })
 }
 
@@ -505,27 +505,27 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
     use sysnr::*;
     match internal {
         GETPID => 39,
-        OPEN => 2, // 裸 open：x86_64 独有（aarch64 无此号，恒等分支不产生它）
-        STAT => 4, // 裸 stat：x86_64 独有
-        LSTAT => 6, // 裸 lstat：x86_64 独有
-        FSTAT => 5, // 裸 fstat：x86_64 独有（计划直通，仅号映射完整性）
-        RENAME => 82, // rename 老接口
-        MKDIR => 83,  // mkdir 老接口
-        RMDIR => 84,  // rmdir 老接口
-        UNLINK => 87, // unlink 老接口
-        SYMLINK => 88, // symlink 老接口
-        LINK => 86,   // link 老接口
-        ACCESS => 21, // access 老接口
-        MKNOD => 133, // mknod 老接口
-        CHMOD => 90,  // chmod 老接口
-        FCHMOD => 91, // fchmod（fd 形）
-        CHOWN => 92,  // chown 老接口
-        LCHOWN => 94, // lchown 老接口
-        UTIMES => 235,       // utimes 老接口
-        FUTIMESAT => 261,    // futimesat 老接口
-        FCHMODAT => 268,     // fchmodat
-        UTIMENSAT => 280,    // utimensat
-        MMAP => 9, // x86_64 mmap = 9（aarch64 222 恒等，见 not(x86_64) 分支）
+        OPEN => 2,        // 裸 open：x86_64 独有（aarch64 无此号，恒等分支不产生它）
+        STAT => 4,        // 裸 stat：x86_64 独有
+        LSTAT => 6,       // 裸 lstat：x86_64 独有
+        FSTAT => 5,       // 裸 fstat：x86_64 独有（计划直通，仅号映射完整性）
+        RENAME => 82,     // rename 老接口
+        MKDIR => 83,      // mkdir 老接口
+        RMDIR => 84,      // rmdir 老接口
+        UNLINK => 87,     // unlink 老接口
+        SYMLINK => 88,    // symlink 老接口
+        LINK => 86,       // link 老接口
+        ACCESS => 21,     // access 老接口
+        MKNOD => 133,     // mknod 老接口
+        CHMOD => 90,      // chmod 老接口
+        FCHMOD => 91,     // fchmod（fd 形）
+        CHOWN => 92,      // chown 老接口
+        LCHOWN => 94,     // lchown 老接口
+        UTIMES => 235,    // utimes 老接口
+        FUTIMESAT => 261, // futimesat 老接口
+        FCHMODAT => 268,  // fchmodat
+        UTIMENSAT => 280, // utimensat
+        MMAP => 9,        // x86_64 mmap = 9（aarch64 222 恒等，见 not(x86_64) 分支）
         CLONE => 56,
         EXECVE => 59,
         TRUNCATE => 76,
@@ -585,7 +585,7 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
 /// 入参 `nr` 为**平台原生号**；入口先经 [`to_internal_nr`] 归一化，
 /// 因此计划表只按 aarch64 号书写。归一化失败（本平台不拦）→ 直通。
 ///
-/// 对齐上游 6.x 拦截面：路径类全覆盖（M4.1 补 mknodat/linkat/statx/
+/// 对齐上游 proot-me（v5.5.0 / master） 拦截面：路径类全覆盖（M4.1 补 mknodat/linkat/statx/
 /// openat2/readlink）+ readlinkat/getcwd 反向 + faccessat2（v5.4.0）+
 /// clone3（v5.4.1）+ 身份类 fake root（setuid/chown 系 enter 阉割、
 /// getuid 系 exit 伪装）。
@@ -605,49 +605,103 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         // openat/newfstatat/faccessat2 的 flag 位（O_NOFOLLOW/
         // AT_SYMLINK_NOFOLLOW）在运行时动态覆写为 false，见
         // handle_syscall_stop 的 flag_says_nofollow。
-        OPENAT | NEWFSTATAT | MKDIRAT | MKNODAT | STATX | UTIMENSAT
-        | FUTIMESAT | FCHMODAT => SyscallPlan::rewrite(Some(PathArg { slot: 1, dirfd_slot: Some(0) }), None),
+        OPENAT | NEWFSTATAT | MKDIRAT | MKNODAT | STATX | UTIMENSAT | FUTIMESAT | FCHMODAT => {
+            SyscallPlan::rewrite(
+                Some(PathArg {
+                    slot: 1,
+                    dirfd_slot: Some(0),
+                }),
+                None,
+            )
+        }
         FACCESSAT | FACCESSAT2 => SyscallPlan::rewrite(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
             None,
         ),
-        EXECVE => SyscallPlan::rewrite(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        EXECVE => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         EXECVEAT => SyscallPlan::rewrite(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
             None,
         ),
-        CHDIR | TRUNCATE | STAT | UTIMES | CHMOD | MKDIR | ACCESS
-        | MKNOD => SyscallPlan::rewrite(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        CHDIR | TRUNCATE | STAT | UTIMES | CHMOD | MKDIR | ACCESS | MKNOD => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         // rename/link 老接口：双路径（0/1）无 dirfd——别照抄 renameat 的
         // 1/3 槽布局（那里 0/2 是 dirfd）。两者均不跟随最后一段。
         sysnr::RENAME | sysnr::LINK => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 0, dirfd_slot: None }),
-            Some(PathArg { slot: 1, dirfd_slot: None }),
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None,
+            }),
         ),
         // ===== 不跟随系（follow_last=false）=====
         // lstat：要的是链接自身元数据，跟随会把「返回链接自身 stat」
         // 错译为「返回目标 stat」（guest 视角 file-type 全错）。
-        LSTAT => SyscallPlan::rewrite_nofollow(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        LSTAT => SyscallPlan::rewrite_nofollow(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         // openat2：RESOLVE_NO_SYMLINKS 藏在 how 结构体里（指针），
         // enter 停读结构体内存成本高且 race——保守按不跟随处理
         // （不走查 = 语义永真）。glibc/musl/busybox 均不直发它。
         OPENAT2 => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
             None,
         ),
         // unlinkat/rmdir：操作的是目录项自身（删除的是链接而非目标）。
         UNLINKAT | RMDIR => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
             None,
         ),
-        UNLINK => SyscallPlan::rewrite_nofollow(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        UNLINK => SyscallPlan::rewrite_nofollow(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         // readlink(/at)：读链接内容——最后一段绝不跟随（跟随就成 stat 了）。
         // op 带 exit 还原（返回缓冲是 target 字符串）。
         READLINKAT | READLINK => {
             let slot: Option<PathArg> = if inr == READLINKAT {
-                Some(PathArg { slot: 1, dirfd_slot: Some(0) })
+                Some(PathArg {
+                    slot: 1,
+                    dirfd_slot: Some(0),
+                })
             } else {
-                Some(PathArg { slot: 0, dirfd_slot: None })
+                Some(PathArg {
+                    slot: 0,
+                    dirfd_slot: None,
+                })
             };
             SyscallPlan {
                 op: Op::RewriteEnterRestoreExit,
@@ -663,14 +717,26 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         // target 无 dirfd 语义，仅 linkpath 受 newdirfd 修饰。
         // 两槽均不跟随：target 是「内容」不是被访问路径，linkpath 是创建位。
         SYMLINKAT => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 0, dirfd_slot: None }),
-            Some(PathArg { slot: 2, dirfd_slot: Some(1) }),
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            Some(PathArg {
+                slot: 2,
+                dirfd_slot: Some(1),
+            }),
         ),
         // linkat/renameat/renameat2 同为双路径 + 双 dirfd 结构（1/3 槽）。
         // rename 移动目录项、linkat 建硬链到链接自身——均不跟随最后一段。
         RENAMEAT | RENAMEAT2 | LINKAT => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
-            Some(PathArg { slot: 3, dirfd_slot: Some(2) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
+            Some(PathArg {
+                slot: 3,
+                dirfd_slot: Some(2),
+            }),
         ),
         // symlink 老接口：target（槽 0）是链接内容也要翻——宿主内核按字面
         // 解析链接目标，不翻则绝对 target 指向宿主 /bin/...（与 symlinkat
@@ -678,38 +744,71 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         // 宿主侧同构，相对语义天然保持）；linkpath（槽 1）是创建位置。
         // 两槽均不跟随。
         sysnr::SYMLINK => SyscallPlan::rewrite_nofollow(
-            Some(PathArg { slot: 0, dirfd_slot: None }),
-            Some(PathArg { slot: 1, dirfd_slot: None }),
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None,
+            }),
         ),
         // 裸 open（x86_64）：与 chdir 同形的单路径参数（flags 是第 2 参，
         // 不碰）。musl loader 加载主程序、旧版静态程序直发。
-        sysnr::OPEN => SyscallPlan::rewrite(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        sysnr::OPEN => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         // name_to_handle_at：取路径句柄，漏翻会让句柄指向宿主文件
         // （open_by_handle_at 据此打开宿主文件）= 文档点名真实泄露面。
         // dirfd 槽 0、path 槽 1、跟随。
         NAME_TO_HANDLE_AT => SyscallPlan::rewrite(
-            Some(PathArg { slot: 1, dirfd_slot: Some(0) }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
             None,
         ),
         // umount2：target 路径跟随翻译（防止卸掉宿主挂载点）。
-        UMOUNT2 => SyscallPlan::rewrite(Some(PathArg { slot: 0, dirfd_slot: None }), None),
+        UMOUNT2 => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            None,
+        ),
         // mount：source(槽0)/target(槽1) 双路径跟随翻译（MS_BIND 等场景路径须落 guest）。
         MOUNT => SyscallPlan::rewrite(
-            Some(PathArg { slot: 0, dirfd_slot: None }),
-            Some(PathArg { slot: 1, dirfd_slot: None }),
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None,
+            }),
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None,
+            }),
         ),
-        GETCWD => SyscallPlan { op: Op::RestoreOnExit, args: [None, None], ret_buf_slot: Some(0), follow_paths: false },
+        GETCWD => SyscallPlan {
+            op: Op::RestoreOnExit,
+            args: [None, None],
+            ret_buf_slot: Some(0),
+            follow_paths: false,
+        },
         // fstat/fchmod 无路径参数；clone/clone3 靠 TRACECLONE 跟踪，无需改参数。
         FSTAT | FCHMOD | CLONE | CLONE3 | sysnr::EXIT_GROUP => SyscallPlan::NONE,
         // ===== fake root 身份类 =====
         // enter 阉割系：setuid/gid 家族 + setgroups + fchown（fd 形无路径）。
-        SETREGID | SETGID | SETREUID | SETUID | SETRESUID | SETRESGID | SETGROUPS
-        | FCHOWN => SyscallPlan {
-            op: Op::FakeRootEnter,
-            args: [None, None],
-            ret_buf_slot: None,
-            follow_paths: false,
-        },
+        SETREGID | SETGID | SETREUID | SETUID | SETRESUID | SETRESGID | SETGROUPS | FCHOWN => {
+            SyscallPlan {
+                op: Op::FakeRootEnter,
+                args: [None, None],
+                ret_buf_slot: None,
+                follow_paths: false,
+            }
+        }
         // chown/lchown 老接口（x86_64 92/94，glibc 直发；musl 走 fchownat）：
         // 阉割命中时 nr 已换 getpid、路径无人读；fake_root 关闭时阉割不生效，
         // 仍需翻路径（槽 0 无 dirfd），故计划带路径参数。
@@ -1106,9 +1205,7 @@ pub struct Tracer {
     /// 分配时机：tracee 尚无 scratch 时的第一条 syscall enter 停——偷换该
     /// syscall 的参数执行分配，exit 停恢复现场并回退 PC 重执行原 syscall
     /// （方案 I，见 [`Tracer::stolen_mmap_regs`] 的机制文档）。
-    scratch: std::cell::RefCell<
-        std::collections::HashMap<libc::pid_t, ScratchRegion>,
-    >,
+    scratch: std::cell::RefCell<std::collections::HashMap<libc::pid_t, ScratchRegion>>,
     /// 最近一次 exec 的 guest 程序路径（comm 伪装与 `/proc/self/exe` 还原用）。
     ///
     /// 初始命令经宿主侧预解析后，tracee 实际 exec 的是 guest loader
@@ -1290,7 +1387,13 @@ impl Tracer {
             }
         };
         let new = host.to_string_lossy().into_owned();
-        dbg_log!("[dbg] pid={} enter slot={} guest={} host={}", pid, slot_idx, guest, new);
+        dbg_log!(
+            "[dbg] pid={} enter slot={} guest={} host={}",
+            pid,
+            slot_idx,
+            guest,
+            new
+        );
         if new == guest {
             return RewriteOutcome::Unchanged;
         }
@@ -1486,9 +1589,8 @@ impl Tracer {
         }
         // 单块 scratch 布局：[loader_path\0][s0\0 s1\0 ...][ptr0..ptrn NULL]。
         // 一次 alloc 整块——分两次 alloc 在 SCRATCH_TOTAL 紧张时会环绕互踩。
-        let str_bytes: usize = new_argv.iter().map(|s| s.len() + 1).sum::<usize>()
-            + exec_host.len()
-            + 1;
+        let str_bytes: usize =
+            new_argv.iter().map(|s| s.len() + 1).sum::<usize>() + exec_host.len() + 1;
         let total = str_bytes + 8 * (new_argv.len() + 1);
         let Some(base) = self
             .scratch
@@ -1525,8 +1627,8 @@ impl Tracer {
         }
         regs.set_arg(0, base); // path = loader 宿主路径
         regs.set_arg(1, off); // argv = 指针数组
-        // 刷新 self/exe 还原基准：此后该 tracee 的 /proc/self/exe 是
-        // loader 文件，guest 视角应看到本次 exec 的 guest 程序。
+                              // 刷新 self/exe 还原基准：此后该 tracee 的 /proc/self/exe 是
+                              // loader 文件，guest 视角应看到本次 exec 的 guest 程序。
         *self.initial_guest_prog.borrow_mut() = Some(guest_abs);
         RewriteOutcome::WrittenRelocated
     }
@@ -1643,8 +1745,15 @@ impl Tracer {
     ///
     /// 返回 true = 动过寄存器（ret 长度同步，见 [`Tracer::write_ret_buf`]），
     /// 调用方须 `set_regs` 写回 tracee。
-    pub fn handle_exit_restore(&self, pid: libc::pid_t, regs: &mut Regs, plan: &SyscallPlan) -> bool {
-        let Some(slot) = plan.ret_buf_slot else { return false };
+    pub fn handle_exit_restore(
+        &self,
+        pid: libc::pid_t,
+        regs: &mut Regs,
+        plan: &SyscallPlan,
+    ) -> bool {
+        let Some(slot) = plan.ret_buf_slot else {
+            return false;
+        };
         // enter 停缓存的缓冲地址优先（exit 停 arg0 槽被返回值覆盖，见
         // [Tracer::exit_bufs] 文档）；缓存缺失（单测直调等）时退回寄存器
         // 直取——slot>=1 的参数槽在两架构 exit 停均存活。
@@ -1681,7 +1790,9 @@ impl Tracer {
             }
             return false;
         }
-        let Ok(host) = read_child_cstr(pid, addr) else { return false };
+        let Ok(host) = read_child_cstr(pid, addr) else {
+            return false;
+        };
         // 【渗透复测 P1 修复】旧实现在 host_to_guest 反推失败时直接
         // `return false`，缓冲里保留的**宿主绝对路径**（如
         // /data/data/com.termux/files/.../containers/ubuntu/rootfs/home）
@@ -1801,7 +1912,10 @@ impl Tracer {
             | FCHOWNAT | FCHOWN | CHOWN | LCHOWN => {
                 self.neutered.borrow_mut().insert(
                     pid,
-                    NeuteredCall { orig_nr: internal, out_ptrs: [0; 3] },
+                    NeuteredCall {
+                        orig_nr: internal,
+                        out_ptrs: [0; 3],
+                    },
                 );
                 regs.set_nr(GETPID);
                 true
@@ -1911,11 +2025,24 @@ impl Tracer {
     /// CLI 直跑（`mox-proot`）场景：未显式 `-e` 时继承 tracer 当前环境，
     /// 这是交互 shell 的预期行为；显式 `-e` 则清空并以所给为准（对齐
     /// proot-distro login 的 `env -i` 语义）。
-    pub fn spawn_traced_with_env(
-        cmd: &[&str],
-        env: &[&str],
-    ) -> ProotResult<libc::pid_t> {
+    pub fn spawn_traced_with_env(cmd: &[&str], env: &[&str]) -> ProotResult<libc::pid_t> {
         Self::spawn_traced_with_cwd(cmd, env, None, None)
+    }
+
+    /// 默认 shell 路径（单一来源）：优先 `SHELL` 环境变量，校验为绝对路径
+    /// 后只取路径部分（忽略 `SHELL="/bin/bash -l"` 这类带参数写法）；未设置
+    /// 或非法则回退 `/bin/sh`（对齐上游）。极简 rootfs 常只有 `/bin/bash`，
+    /// 读 SHELL 可避免硬编码 `/bin/sh` 导致的 127 退出。
+    pub fn default_shell() -> String {
+        Self::shell_from_env(std::env::var("SHELL").ok().as_deref())
+    }
+
+    /// 纯函数版（便于单测，不碰全局 env）：入参是 `SHELL` 的原值。
+    fn shell_from_env(shell: Option<&str>) -> String {
+        shell
+            .map(|s| s.split_whitespace().next().unwrap_or("").to_string())
+            .filter(|s| !s.is_empty() && s.starts_with('/'))
+            .unwrap_or_else(|| "/bin/sh".to_string())
     }
 
     /// [`Self::spawn_traced_with_env` 的初始 cwd 变体：execve 前把子进程
@@ -1959,6 +2086,9 @@ impl Tracer {
                     .collect::<ProotResult<_>>()?,
             )
         };
+        // fork 前算好默认 shell（子进程侧读 env 亦可，但父进程侧算更稳，
+        // 避免 fork 后在子进程里触碰可能持有锁的 std::env 状态）。
+        let default_shell = Self::default_shell();
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             return Err(ProotError::Io(std::io::Error::last_os_error()));
@@ -1968,7 +2098,13 @@ impl Tracer {
             unsafe {
                 // TRACEME 必须先于 exec：exec 触发首次 exec 停止，父进程由此接管
                 // 并设置跟踪选项（见 Tracer::run 首停分支）。
-                if libc::ptrace(libc::PTRACE_TRACEME, 0, std::ptr::null_mut::<libc::c_void>(), std::ptr::null_mut::<libc::c_void>()) < 0 {
+                if libc::ptrace(
+                    libc::PTRACE_TRACEME,
+                    0,
+                    std::ptr::null_mut::<libc::c_void>(),
+                    std::ptr::null_mut::<libc::c_void>(),
+                ) < 0
+                {
                     libc::_exit(126);
                 }
                 // seccomp 加速器（可选，env `MOX_SECCOMP=1` 门控）。
@@ -2001,7 +2137,7 @@ impl Tracer {
                         libc::_exit(125); // cwd 切换失败（host 路径不存在等）
                     }
                 }
-                // 对齐上游：默认命令 /bin/sh（空 cmd 时兜底）。
+                // 对齐上游：空 cmd 时兜底默认 shell（读 SHELL，见 default_shell）。
                 // exec_path 覆盖 exec 文件（符号链接解析场景），argv 不动。
                 let prog = if let Some(p) = exec_path {
                     match std::ffi::CString::new(p) {
@@ -2009,15 +2145,32 @@ impl Tracer {
                         Err(_) => libc::_exit(125),
                     }
                 } else if argv.is_empty() {
-                    std::ffi::CString::new("/bin/sh").unwrap()
+                    match std::ffi::CString::new(default_shell.as_str()) {
+                        Ok(c) => c,
+                        Err(_) => libc::_exit(125),
+                    }
                 } else {
                     argv[0].clone()
                 };
-                let mut ptrs: Vec<*const libc::c_char> =
-                    argv.iter().map(|s| s.as_ptr()).collect();
+                // 【修复】argv 为空时内核 execve 要求 argv[0] 非空：补上
+                // 选中的 shell 作为 argv[0]，否则某些 libc/shell 收到 NULL
+                // argv[0] 会异常退出。非空 cmd 时原样保留（argv[0] 语义不变）。
+                let fallback_arg0 = if argv.is_empty() {
+                    Some(std::ffi::CString::new(default_shell.as_str()).unwrap())
+                } else {
+                    None
+                };
+                let mut ptrs: Vec<*const libc::c_char> = argv.iter().map(|s| s.as_ptr()).collect();
+                if let Some(ref a0) = fallback_arg0 {
+                    ptrs.push(a0.as_ptr());
+                }
                 ptrs.push(std::ptr::null());
                 let env_ptrs: Vec<*const libc::c_char> = match &envp {
-                    Some(v) => v.iter().map(|s| s.as_ptr()).chain(std::iter::once(std::ptr::null())).collect(),
+                    Some(v) => v
+                        .iter()
+                        .map(|s| s.as_ptr())
+                        .chain(std::iter::once(std::ptr::null()))
+                        .collect(),
                     None => Vec::new(),
                 };
                 let env_raw = if env_ptrs.is_empty() {
@@ -2123,7 +2276,11 @@ impl Tracer {
 
             // ===== 退出事件 =====
             if libc::WIFEXITED(status) {
-                dbg_log!("[dbg] pid={} exited code={}", pid, libc::WEXITSTATUS(status));
+                dbg_log!(
+                    "[dbg] pid={} exited code={}",
+                    pid,
+                    libc::WEXITSTATUS(status)
+                );
                 tracees.remove(&pid);
                 in_syscall.remove(&pid);
                 self.neutered.borrow_mut().remove(&pid);
@@ -2290,7 +2447,12 @@ impl Tracer {
                     if let Some(saved) = stealing.remove(&pid) {
                         // stolen mmap exit 停：rax/x0 = 基址（或 -errno）。
                         let ret = self.get_regs(pid, false)?.ret();
-                        dbg_log!("[dbg] pid={} steal-mmap-ret={:#x} nr={}", pid, ret, saved.nr());
+                        dbg_log!(
+                            "[dbg] pid={} steal-mmap-ret={:#x} nr={}",
+                            pid,
+                            ret,
+                            saved.nr()
+                        );
                         if (ret as i64) > 0 {
                             self.scratch.borrow_mut().insert(
                                 pid,
@@ -2371,7 +2533,8 @@ impl Tracer {
                             // 内），由下方 SIGTRAP|0x80 分支的既有恢复逻辑接管。
                             if !self.scratch.borrow().contains_key(&pid)
                                 && !stealing.contains_key(&pid)
-                                && steal_attempts.get(&pid).copied().unwrap_or(0) < STEAL_MAX_ATTEMPTS
+                                && steal_attempts.get(&pid).copied().unwrap_or(0)
+                                    < STEAL_MAX_ATTEMPTS
                             {
                                 let saved = self.get_regs(pid, true)?;
                                 let stolen = Self::stolen_mmap_regs(&saved);
@@ -2559,11 +2722,7 @@ impl Tracer {
     ///
     /// 从 [Tracer::run] 的多进程树循环抽出——纯"一次停止的寄存器级改写"，
     /// 与等待/分发逻辑解耦，便于单测与复用。
-    pub fn handle_syscall_stop(
-        &self,
-        pid: libc::pid_t,
-        entering: bool,
-    ) -> ProotResult<()> {
+    pub fn handle_syscall_stop(&self, pid: libc::pid_t, entering: bool) -> ProotResult<()> {
         let mut regs = self.get_regs(pid, entering)?;
         if entering {
             // ===== syscall enter =====
@@ -3006,12 +3165,28 @@ mod tests {
     use crate::proot::translate::TranslateRules;
     use std::path::Path;
 
+    /// 默认 shell：读 SHELL 并校验绝对路径，非法/未设置回退 /bin/sh。
+    #[test]
+    fn default_shell_from_env() {
+        assert_eq!(Tracer::shell_from_env(Some("/bin/bash")), "/bin/bash");
+        assert_eq!(Tracer::shell_from_env(Some("/bin/zsh -l")), "/bin/zsh");
+        assert_eq!(Tracer::shell_from_env(Some("relative/sh")), "/bin/sh");
+        assert_eq!(Tracer::shell_from_env(Some("")), "/bin/sh");
+        assert_eq!(Tracer::shell_from_env(None), "/bin/sh");
+    }
+
     /// openat：翻译槽 1，dirfd 在槽 0。
     #[test]
     fn plan_openat() {
         let p = syscall_plan_internal(sysnr::OPENAT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
         assert_eq!(p.args[1], None);
     }
 
@@ -3020,16 +3195,40 @@ mod tests {
     fn plan_renameat2_two_paths() {
         let p = syscall_plan_internal(sysnr::RENAMEAT2);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
-        assert_eq!(p.args[1], Some(PathArg { slot: 3, dirfd_slot: Some(2) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
+        assert_eq!(
+            p.args[1],
+            Some(PathArg {
+                slot: 3,
+                dirfd_slot: Some(2)
+            })
+        );
     }
 
     /// symlinkat：target（槽 0）无 dirfd，linkpath（槽 2）dirfd 在槽 1。
     #[test]
     fn plan_symlinkat() {
         let p = syscall_plan_internal(sysnr::SYMLINKAT);
-        assert_eq!(p.args[0], Some(PathArg { slot: 0, dirfd_slot: None }));
-        assert_eq!(p.args[1], Some(PathArg { slot: 2, dirfd_slot: Some(1) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None
+            })
+        );
+        assert_eq!(
+            p.args[1],
+            Some(PathArg {
+                slot: 2,
+                dirfd_slot: Some(1)
+            })
+        );
     }
 
     /// execveat：path 在槽 1 + dirfd 槽 0（execve 是槽 0 无 dirfd）——
@@ -3038,7 +3237,13 @@ mod tests {
     fn plan_execveat() {
         let p = syscall_plan_internal(sysnr::EXECVEAT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
         assert_eq!(p.args[1], None);
     }
 
@@ -3058,7 +3263,13 @@ mod tests {
         for nr in [sysnr::STAT, sysnr::LSTAT] {
             let p = syscall_plan_internal(nr);
             assert_eq!(p.op, Op::RewriteOnEnter);
-            assert_eq!(p.args[0], Some(PathArg { slot: 0, dirfd_slot: None }));
+            assert_eq!(
+                p.args[0],
+                Some(PathArg {
+                    slot: 0,
+                    dirfd_slot: None
+                })
+            );
             assert_eq!(p.args[1], None);
         }
     }
@@ -3115,7 +3326,13 @@ mod tests {
     fn plan_statx_291() {
         let p = syscall_plan_internal(sysnr::STATX);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
         assert_eq!(sysnr::STATX, 291);
     }
 
@@ -3124,7 +3341,13 @@ mod tests {
     fn plan_openat2() {
         let p = syscall_plan_internal(sysnr::OPENAT2);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
     }
 
     /// M4.1 补齐：mknodat（dpkg 装 /dev 节点常用）。
@@ -3132,7 +3355,13 @@ mod tests {
     fn plan_mknodat() {
         let p = syscall_plan_internal(sysnr::MKNODAT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
     }
 
     /// M4.1 补齐：linkat 与 renameat 同为双路径双 dirfd（槽 1/3）。
@@ -3140,8 +3369,20 @@ mod tests {
     fn plan_linkat_two_paths() {
         let p = syscall_plan_internal(sysnr::LINKAT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
-        assert_eq!(p.args[1], Some(PathArg { slot: 3, dirfd_slot: Some(2) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
+        assert_eq!(
+            p.args[1],
+            Some(PathArg {
+                slot: 3,
+                dirfd_slot: Some(2)
+            })
+        );
     }
 
     /// M4.1 补齐：readlink（无 dirfd 形）enter 翻译 + exit 还原（缓冲槽 1）。
@@ -3149,7 +3390,13 @@ mod tests {
     fn plan_readlink_no_dirfd() {
         let p = syscall_plan_internal(sysnr::READLINK);
         assert_eq!(p.op, Op::RewriteEnterRestoreExit);
-        assert_eq!(p.args[0], Some(PathArg { slot: 0, dirfd_slot: None }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None
+            })
+        );
         assert_eq!(p.ret_buf_slot, Some(1));
     }
 
@@ -3159,7 +3406,13 @@ mod tests {
     fn plan_name_to_handle_at() {
         let p = syscall_plan_internal(sysnr::NAME_TO_HANDLE_AT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 1, dirfd_slot: Some(0) }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0)
+            })
+        );
         assert!(p.follow_paths);
         assert_eq!(sysnr::NAME_TO_HANDLE_AT, 264);
     }
@@ -3169,7 +3422,13 @@ mod tests {
     fn plan_umount2() {
         let p = syscall_plan_internal(sysnr::UMOUNT2);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 0, dirfd_slot: None }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None
+            })
+        );
     }
 
     /// P0 正确性：mount 的 source(槽0)/target(槽1) 双路径跟随翻译。
@@ -3177,8 +3436,20 @@ mod tests {
     fn plan_mount_two_paths() {
         let p = syscall_plan_internal(sysnr::MOUNT);
         assert_eq!(p.op, Op::RewriteOnEnter);
-        assert_eq!(p.args[0], Some(PathArg { slot: 0, dirfd_slot: None }));
-        assert_eq!(p.args[1], Some(PathArg { slot: 1, dirfd_slot: None }));
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 0,
+                dirfd_slot: None
+            })
+        );
+        assert_eq!(
+            p.args[1],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None
+            })
+        );
         assert_eq!(sysnr::MOUNT, 40);
     }
 
@@ -3410,7 +3681,10 @@ mod tests {
         assert_eq!(to_internal_nr(45), None); // recvfrom
         assert_eq!(syscall_plan(45).op, Op::PassThrough);
         // 原值透传会把 45 当 truncate 拦——此处钉死不许回退。
-        assert_ne!(syscall_plan(45).op, syscall_plan_internal(sysnr::TRUNCATE).op);
+        assert_ne!(
+            syscall_plan(45).op,
+            syscall_plan_internal(sysnr::TRUNCATE).op
+        );
     }
 
     /// handle_enter 端到端逻辑验证不了真进程，此处验证翻译入口组合：
@@ -3423,7 +3697,10 @@ mod tests {
         let host = rules.guest_to_host(guest).to_string_lossy().into_owned();
         assert_eq!(host, "/m/a");
         assert!(can_fit(guest.len(), host.len()));
-        let long = rules.guest_to_host("/m/aaaaaaaaaaaaaaaaaaaa").to_string_lossy().into_owned();
+        let long = rules
+            .guest_to_host("/m/aaaaaaaaaaaaaaaaaaaa")
+            .to_string_lossy()
+            .into_owned();
         // rootfs 兜底路径比 guest 长时触发 SkippedTooLong 语义。
         assert!(!can_fit(7, long.len()));
     }
@@ -3505,7 +3782,7 @@ mod tests {
         };
         assert_eq!(r.alloc(30), 0x5000_0000);
         assert_eq!(r.alloc(40), 0x5000_0000 + 30); // used=70，仍放得下
-        // 再要 31 字节：70+31 > 100 → 归零复用
+                                                   // 再要 31 字节：70+31 > 100 → 归零复用
         assert_eq!(r.alloc(31), 0x5000_0000, "越界应环绕回基址");
         assert_eq!(r.used, 31);
         // 恰好耗尽（69+31=100，不越界，走 bump 分支）
@@ -3543,9 +3820,7 @@ mod tests {
             "/home/user"
         );
         assert_eq!(
-            t.strip_host_rootfs_for_guest(
-                "/data/data/com.mox-proot/containers/ubuntu/rootfs"
-            ),
+            t.strip_host_rootfs_for_guest("/data/data/com.mox-proot/containers/ubuntu/rootfs"),
             "/"
         );
         // 与 rootfs 无关的纯宿主路径：折叠为 /，不泄漏结构。
@@ -3609,7 +3884,13 @@ mod tests {
         std::env::set_var("MOX_DBG", "1");
         assert!(!seccomp_active(), "MOX_DBG 也必须让位");
         set_verbose(if old_v { 1 } else { 0 });
-        match old_dbg { Some(v) => std::env::set_var("MOX_DBG", v), None => std::env::remove_var("MOX_DBG") }
-        match old_sec { Some(v) => std::env::set_var("MOX_SECCOMP", v), None => std::env::remove_var("MOX_SECCOMP") }
+        match old_dbg {
+            Some(v) => std::env::set_var("MOX_DBG", v),
+            None => std::env::remove_var("MOX_DBG"),
+        }
+        match old_sec {
+            Some(v) => std::env::set_var("MOX_SECCOMP", v),
+            None => std::env::remove_var("MOX_SECCOMP"),
+        }
     }
 }

@@ -24,8 +24,8 @@ use crate::proot::launcher;
 use crate::proot::links::{self, ResolvedLink};
 use crate::proot::locale;
 use crate::proot::net;
-use crate::proot::recipe::RecipeIndex;
 use crate::proot::ptrace::Tracer;
+use crate::proot::recipe::RecipeIndex;
 use crate::proot::redeem;
 use crate::proot::script;
 use crate::proot::settings::{self, Settings};
@@ -58,8 +58,11 @@ pub fn run_native(args: &[String]) -> i32 {
     // 同时识别 -v / --version 等多种写法。
     // 被当成非法选项 rc=2。改为 -- 之前任意位置出现版本标志即返回版本；
     // `--` 之后是容器内命令，绝不吞。
-    if args.iter().take_while(|a| a.as_str() != "--")
-        .any(|a| matches!(a.as_str(), "--version" | "-V")) {
+    if args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| matches!(a.as_str(), "--version" | "-V"))
+    {
         println!("{}", engine_version_line());
         return 0;
     }
@@ -67,9 +70,13 @@ pub fn run_native(args: &[String]) -> i32 {
     // 独立 mox-proot-tui——这里 exec 同目录二进制，让 tui 子命令在所有平台可用。
     if args.first().map(|s| s.as_str() == "tui").unwrap_or(false) {
         #[cfg(feature = "tui")]
-        { return crate::proot::tui::run_tui(); }
+        {
+            return crate::proot::tui::run_tui();
+        }
         #[cfg(not(feature = "tui"))]
-        { return launch_sibling_tui(); }
+        {
+            return launch_sibling_tui();
+        }
     }
     // login（设备码授权扫码绑定）默认构建即提供。
     // 设备码模块只依赖 curl，不受 tui feature 门禁限制。
@@ -99,7 +106,39 @@ pub fn run_native(args: &[String]) -> i32 {
         print_usage(&mut std::io::stdout());
         return 0;
     }
-    let cfg = match parse_native_args(args) {
+    // --dry-run：解析并打印「将要执行的 bind/mount/env/exec」，不真起 ptrace 引擎。
+    // 对标 Terraform plan / distrobox enter --dry-run：先看清楚再执行。
+    // `--` 之后是容器内命令，绝不吞标志。
+    let dry_run = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a.as_str() == "--dry-run");
+    // --seccomp / --no-seccomp：显式开关加速器，等价于设置/清除 MOX_SECCOMP。
+    // 只认 `--` 之前的标志，容器命令绝不吞标志。默认仍关闭（不擅自改默认，
+    // 行为变更高风险：诊断模式 -v 会 SIGABRT、部分内核装不上会 _exit(124)）。
+    let pre_delim = args.iter().take_while(|a| a.as_str() != "--");
+    let want_seccomp = pre_delim.clone().any(|a| a.as_str() == "--seccomp");
+    let no_seccomp = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a.as_str() == "--no-seccomp");
+    if want_seccomp || no_seccomp {
+        // 二者同时给出时以 --no-seccomp 为准（显式关闭优先，更安全）。
+        if no_seccomp {
+            std::env::remove_var("MOX_SECCOMP");
+        } else {
+            std::env::set_var("MOX_SECCOMP", "1");
+        }
+    }
+    // 剥离 dry-run 与 seccomp 专用标志后才是引擎参数。
+    let stripped: Vec<String> = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .filter(|a| !matches!(a.as_str(), "--dry-run" | "--seccomp" | "--no-seccomp"))
+        .chain(args.iter().skip_while(|a| a.as_str() != "--"))
+        .cloned()
+        .collect();
+    let cfg = match parse_native_args_inner(&stripped, !dry_run) {
         Ok(c) => c,
         Err(e) => {
             if e.is_empty() {
@@ -115,10 +154,68 @@ pub fn run_native(args: &[String]) -> i32 {
     };
     let mut cmd = cfg.command.clone();
     if cmd.is_empty() {
-        // 对齐上游：未给命令时默认 /bin/sh。
-        cmd.push("/bin/sh".to_string());
+        // 与引擎兜底共用同一来源（ptrace::Tracer::default_shell）：读 SHELL，
+        // 未设置/非法再回退 /bin/sh。极简 rootfs 可能只有 /bin/bash。
+        cmd.push(crate::proot::ptrace::Tracer::default_shell());
+    }
+    if dry_run {
+        println!("{}", describe_plan(&cfg.config, &cmd, &cfg.env));
+        return 0;
     }
     run_config(&cfg.config, &cmd, &cfg.env)
+}
+
+/// `--dry-run`：把解析后的执行计划渲染成人类可读文本，不触发任何 GPU/引擎副作用。
+/// 顺序与真实执行一致：rootfs → bind → env → cwd → exec。
+pub fn describe_plan(cfg: &crate::proot::ProotConfig, cmd: &[String], env: &[String]) -> String {
+    let mut out = String::from("# mox-proot dry-run 计划（未真实执行）\n\n");
+    out.push_str(&format!("- rootfs: {}\n", cfg.rootfs.display()));
+    out.push_str(&format!(
+        "- fake_root: {} (uid={} gid={})\n",
+        cfg.fake_root, cfg.fake_uid, cfg.fake_gid
+    ));
+    if cfg.bindings.is_empty() {
+        out.push_str("- bind: （无）\n");
+    } else {
+        out.push_str("- bind:\n");
+        for (guest, host) in &cfg.bindings {
+            out.push_str(&format!("    {} <- {}\n", guest, host));
+        }
+    }
+    if cfg.hidden.is_empty() {
+        out.push_str("- hide: （无）\n");
+    } else {
+        out.push_str(&format!("- hide: {}\n", cfg.hidden.join(", ")));
+    }
+    if env.is_empty() {
+        out.push_str("- env: （继承当前环境）\n");
+    } else {
+        out.push_str("- env:\n");
+        for e in env {
+            out.push_str(&format!("    {}\n", e));
+        }
+    }
+    out.push_str(&format!("- cwd: {}\n", cfg.cwd));
+    out.push_str(&format!("- exec: {}\n", shell_join(cmd)));
+    if cfg.verbose > 0 {
+        out.push_str(&format!("- verbose: -v ×{}\n", cfg.verbose));
+    }
+    out
+}
+
+fn shell_join(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=".contains(c))
+            {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// 上游 proot 的三个环境变量，本引擎一律不读取（审计 B4）。
@@ -157,11 +254,7 @@ fn strip_stale_proot_env(env: &[String]) -> (Vec<String>, Vec<String>) {
 /// 与 `run_native` 的分工：后者解析上游风格 CLI 参数面；本函数服务
 /// "已有 [`ProotConfig`] 就直接执行"的场景（`mox-proot-distro login`）。
 /// 返回进程退出码（0 = 成功；非 0 = 引擎报错或目标命令退出码）。
-pub fn run_config(
-    config: &crate::proot::ProotConfig,
-    command: &[String],
-    env: &[String],
-) -> i32 {
+pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &[String]) -> i32 {
     // 【P1 修复】诊断开关必须在 `Tracer::new` / `spawn` **之前**落地：
     // 旧实现放在 spawn 之后，`Tracer::new` 里 `seccomp_active()` 读到的
     // `diag_enabled()` 还是 false，于是 `-v` 与 `MOX_SECCOMP=1` 叠加时
@@ -286,7 +379,10 @@ fn prepare_initial_exec(
     };
     let initial_host = rules.guest_to_host(&guest_path);
     match resolve_exec_chain(&guest_path, &initial_host, rules) {
-        ExecPlan::Rewrite { exec_host, argv_prefix } => {
+        ExecPlan::Rewrite {
+            exec_host,
+            argv_prefix,
+        } => {
             // argv 布局：[loader 宿主路径, loader guest 路径, ...链上程序, 原参数]。
             // argv[0] 用宿主路径（内核 exec 需要真实文件）；argv[1] 起是
             // guest 视角——loader 按 argv[1] 找目标程序，其 openat 被翻译。
@@ -369,7 +465,17 @@ struct NativeArgs {
 ///
 /// `-b` 语法与上游一致：`host_path:guest_location`（host 在前）。
 /// guest_location 尾缀 `!` = 不反向还原（沿用本仓 translate 层语义）。
+/// 常规解析：rootfs 必须真实存在（启动引擎前的 fail-fast 语义，见审计 A4）。
 fn parse_native_args(args: &[String]) -> Result<NativeArgs, String> {
+    parse_native_args_inner(args, true)
+}
+
+/// 真正的参数解析。`require_existing_rootfs=false` 时 rootfs 只做词法绝对化，
+/// 不要求目录已存在——供 `--dry-run` 在 rootfs 尚未安装时也能渲染执行计划。
+fn parse_native_args_inner(
+    args: &[String],
+    require_existing_rootfs: bool,
+) -> Result<NativeArgs, String> {
     let mut rootfs: Option<PathBuf> = None;
     let mut fake_root = false;
     let mut fake_uid: u32 = 0;
@@ -537,15 +643,29 @@ fn parse_native_args(args: &[String]) -> Result<NativeArgs, String> {
     // `_exit(127)`（误导性的 "command not found"）。canonicalize 一次完成
     // 「存在性校验 + 绝对化 + 解符号链接」；失败时给出含原始输入与底层
     // io 错误的可读提示，让调用方以退出码 2 结束，不再把 127 当替罪羊。
-    let rf = rf.canonicalize().map_err(|e| {
-        format!(
-            "rootfs 目录不存在或无法访问: {}（{}）。请传入存在的绝对路径（如 -r /data/.../rootfs）。",
-            rf.display(),
-            e
-        )
-    })?;
-    // canonicalize 对「路径指向普通文件」也会成功，补一道目录校验。
-    if !rf.is_dir() {
+    let rf = if require_existing_rootfs {
+        rf.canonicalize().map_err(|e| {
+            format!(
+                "rootfs 目录不存在或无法访问: {}（{}）。请传入存在的绝对路径（如 -r /data/.../rootfs）。",
+                rf.display(),
+                e
+            )
+        })?
+    } else {
+        // --dry-run：只展示计划，允许 rootfs 尚未创建。存在时仍走 canonicalize
+        // 以呈现真实绝对路径；不存在时退化为词法绝对化（相对路径拼接 cwd）。
+        rf.canonicalize().unwrap_or_else(|_| {
+            if rf.is_absolute() {
+                rf.clone()
+            } else {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("/"))
+                    .join(&rf)
+            }
+        })
+    };
+    // canonicalize 对「路径指向普通文件」也会成功，补一道目录校验（dry-run 跳过）。
+    if require_existing_rootfs && !rf.is_dir() {
         return Err(format!("rootfs 不是目录: {}", rf.display()));
     }
 
@@ -642,6 +762,9 @@ fn print_usage(w: &mut dyn std::io::Write) {
            -b, --bind <h:g>     绑定宿主路径到 guest（host:guest，可多次）\n\
            -w, --cwd <dir>      初始工作目录\n\
            -e, --env <K=V>      注入环境变量（给了则清空继承环境）\n\
+           --dry-run            只打印执行计划，不真启动（rootfs 可不存在）\n\
+           --seccomp            显式开启 seccomp 加速器（默认关；-v 下自动让位）\n\
+           --no-seccomp         显式关闭加速器（覆盖 MOX_SECCOMP=1）\n\
            --                   其后按原样视为命令\n\
          \n\
          其他命令：\n\
@@ -656,7 +779,7 @@ fn print_usage(w: &mut dyn std::io::Write) {
            mox-proot mx:ubuntu -- bash\n\
            mox-proot help\n\
          \n\
-         未给命令时默认 /bin/sh；未给 -e 时继承当前环境。\n"
+         未给命令时读 SHELL 环境变量（无则 /bin/sh）；未给 -e 时继承当前环境。\n"
     )
     .ok();
 }
@@ -754,10 +877,35 @@ fn install_progress(msg: &str, done: u64, total: u64) {
 /// 已知子命令白名单（供 `--version` 与「未知子命令退出码」判定共用）。
 /// 与下方 match 分支保持一致；新增子命令务必同步此处。
 const KNOWN_SUBCOMMANDS: &[&str] = &[
-    "list", "versions", "install", "login", "shell", "remove", "backup",
-    "restore", "net", "env", "recipe", "fan", "redeem", "access", "time",
-    "egg", "wizard", "launch", "help", "-h", "--help", "--json", "--plain",
-    "--version", "-V", "tui",
+    "list",
+    "versions",
+    "install",
+    "login",
+    "shell",
+    "remove",
+    "backup",
+    "restore",
+    "net",
+    "env",
+    "recipe",
+    "fan",
+    "redeem",
+    "access",
+    "time",
+    "egg",
+    "wizard",
+    "launch",
+    "help",
+    "-h",
+    "--help",
+    "--json",
+    "--plain",
+    "--version",
+    "-V",
+    "tui",
+    "doctor",
+    "dry-run",
+    "snapshot",
 ];
 
 /// 剥离 `--json`/`--plain` 等全局开关后，取真正的子命令。
@@ -813,13 +961,15 @@ pub fn subcommand_help(sub: &str) -> Option<String> {
         "restore" => "用法: proot-distro restore <id> <tar.tar.gz>",
         "net" => "用法: proot-distro net <id>",
         "env" => "用法: proot-distro env <id>",
-        "recipe" => "用法: proot-distro recipe list|show <id>|apply <id> <distro>",
+        "recipe" => "用法: proot-distro recipe list|show <id>|plan <id>|share <id> <distro>|apply <id> <distro>",
         "fan" => "用法: proot-distro fan login|status|redeem <code>",
         "redeem" => "用法: proot-distro redeem login|<code>",
         "access" => "用法: proot-distro access status|sync",
         "time" => "用法: proot-distro time",
         "egg" => "用法: proot-distro egg",
         "wizard" => "用法: proot-distro wizard [--root <目录>] [--distro <id>]",
+        "doctor" => "用法: proot-distro doctor（自检内核/userNS/seccomp/rootfs/SHELL，输出可贴 issue 的报告）",
+        "snapshot" => "用法: proot-distro snapshot create|list|restore|rm|clone（hardlink 秒级快照与回滚）",
         "launch" => "用法: proot-distro launch <mx:名字|id> [-- 命令...]",
         "tui" => "用法: proot-distro tui（打开图形控制台，需交互终端）",
         _ => return None,
@@ -838,7 +988,11 @@ pub fn is_error_output(s: &str) -> bool {
     let mut t = s.trim_start();
     // 彩色模式下错误文本可能带 ANSI 前缀，先剥掉再判定
     while t.starts_with("\x1b[") {
-        if let Some(i) = t.find('m') { t = &t[i + 1..]; } else { break; }
+        if let Some(i) = t.find('m') {
+            t = &t[i + 1..];
+        } else {
+            break;
+        }
     }
     t.starts_with("用法:")
         || t.starts_with("✗")
@@ -850,13 +1004,19 @@ pub fn is_error_output(s: &str) -> bool {
 }
 
 pub fn version_line() -> String {
-    format!("mox-proot-distro {}（mox-proot 兼容实现）", env!("CARGO_PKG_VERSION"))
+    format!(
+        "mox-proot-distro {}（mox-proot 兼容实现）",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// 独立引擎主程序 `mox-proot` 的版本串。此前只有 distro 二进制实现了
 /// `--version`/`-V`，引擎主程序落到未知子命令 exit 2，安装脚本收尾自检一直假绿。
 pub fn engine_version_line() -> String {
-    format!("mox-proot {}（Rust ptrace 引擎）", env!("CARGO_PKG_VERSION"))
+    format!(
+        "mox-proot {}（Rust ptrace 引擎）",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// 空参数时的精简首屏：只给「装 → 自证 → 进管理台」三步，细节留给 `help`。
@@ -865,8 +1025,14 @@ fn quick_start() -> String {
         "{}\n  {}\n  {}\n  {}\n\n{}",
         paint("mox-proot-distro —— 三步开始：", C_BOLD),
         paint("mox-proot-distro install alpine", C_GREEN),
-        paint("mox-proot-distro login alpine -- cat /etc/os-release", C_GREEN),
-        paint("mox                                    # 进容器后打开管理台", C_CYAN),
+        paint(
+            "mox-proot-distro login alpine -- cat /etc/os-release",
+            C_GREEN
+        ),
+        paint(
+            "mox                                    # 进容器后打开管理台",
+            C_CYAN
+        ),
         paint("完整命令清单：mox-proot-distro help", C_CYAN),
     )
 }
@@ -883,18 +1049,28 @@ pub fn proot_distro(args: &[&str], mox_proot_root: &Path) -> String {
         .iter()
         .copied()
         .filter(|a| match *a {
-            "--json" => { json_mode = true; false }
-            "--plain" => { plain_mode = true; false }
+            "--json" => {
+                json_mode = true;
+                false
+            }
+            "--plain" => {
+                plain_mode = true;
+                false
+            }
             _ => true,
         })
         .collect();
     // --json 天然不能有 ANSI，--plain 显式关装饰；二者任一命中都关色。
     // guard 只覆盖本次调用，返回时恢复旧值，不会污染后续命令。
     let _plain_guard = (plain_mode || json_mode).then(|| PlainModeGuard::apply(true));
-    let (sub, rest) = filtered.split_first().map_or(("", &[][..]), |(s, r)| (*s, r));
+    let (sub, rest) = filtered
+        .split_first()
+        .map_or(("", &[][..]), |(s, r)| (*s, r));
     // 子命令级 -h/--help 统一拦下，避免被当成发行版 id / 被静默忽略。
     if rest.iter().any(|a| matches!(*a, "-h" | "--help" | "help")) {
-        if let Some(h) = subcommand_help(sub) { return h; }
+        if let Some(h) = subcommand_help(sub) {
+            return h;
+        }
     }
     match sub {
         "list" => if json_mode { cmd_list_json(&mgr) } else { cmd_list(&mgr) },
@@ -914,6 +1090,8 @@ pub fn proot_distro(args: &[&str], mox_proot_root: &Path) -> String {
         "time" => cmd_time(),
         "egg" => cmd_egg(),
         "wizard" => cmd_wizard(rest),
+        "doctor" => crate::proot::doctor::run(mox_proot_root),
+        "snapshot" => cmd_snapshot(&mgr, mox_proot_root, rest),
         // launch 需真起引擎（未装自动装），不在文本路由内执行——
         // bin 层 main 把 login/shell/launch 一并路由到 exec 分支；
         // 走到这里（App 内嵌文本路由）只给用法提示。
@@ -949,7 +1127,23 @@ pub fn proot_distro(args: &[&str], mox_proot_root: &Path) -> String {
 /// 无参数时报告宿主侧网络环境（DNS/IPv6/出网探测）；带发行版 id 时
 /// 叠加该 rootfs 的 resolv.conf/hosts 现状。纯报告，不改配置。
 fn cmd_net(mgr: &DistroManager, args: &[&str]) -> String {
+    use crate::proot::port_forward as pf;
     match args.first().copied() {
+        // 端口转发助手：`forward <服务名|端口>` 或 `forward --list` / `forward --plan a:b ...`。
+        Some("forward") => match args.get(1).copied() {
+            Some("--list" | "-l" | "list") => pf::list_presets(),
+            Some("--plan" | "-p") => {
+                pf::plan_mappings(&args[2..].iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            }
+            Some(spec) => match pf::resolve_port(spec) {
+                Some(port) => pf::report(port, true),
+                None => format!(
+                    "net forward: 未知服务「{}」；用 `net forward --list` 看预设，或直接给端口号。",
+                    spec
+                ),
+            },
+            None => pf::list_presets(),
+        },
         None | Some("") => {
             // 宿主环境画像（未指定发行版）
             let profile = net::build_profile("");
@@ -1060,7 +1254,7 @@ fn cmd_egg() -> String {
     }
 }
 
-/// `recipe list|show <id>|apply <id> <distro>`：配方系统（0.3.0，roadmap §4）。
+/// `recipe list|show <id>|plan <id>|share <id> <distro>|apply <id> <distro>`：配方系统（0.3.0，roadmap §4）。
 ///
 /// - `list`：枚举可用配方（id/名称/描述）。
 /// - `show <id>`：配方详情 + 应用命令。
@@ -1105,6 +1299,20 @@ fn cmd_recipe(args: &[&str], mox_proot_root: &Path) -> String {
             }
             out
         }
+        Some("share") => match (args.get(1), args.get(2)) {
+            (Some(id), Some(distro)) => match crate::proot::recipe_share::share_text(id, distro, &idx) {
+                Ok(s) => s,
+                Err(e) => format!("recipe share: {}", e),
+            },
+            _ => "用法: mox-proot-distro recipe share <配方id> <distro>（生成可复制的分享命令）".to_string(),
+        },
+        Some("plan" | "dry-run") => match args.get(1) {
+            Some(id) => match crate::proot::recipe_plan::plan_recipe(&idx, id) {
+                Ok(plan) => plan.render(),
+                Err(e) => format!("recipe plan: {}", e),
+            },
+            None => "用法: mox-proot-distro recipe plan <id>（静态预览将装哪些包/写哪些文件/SHA-256，不执行）".to_string(),
+        },
         Some("show") => match args.get(1) {
             Some(id) => match idx.find(id) {
                 Ok(r) => {
@@ -1153,8 +1361,51 @@ fn cmd_recipe(args: &[&str], mox_proot_root: &Path) -> String {
         Some(other) => format!(
             "recipe: 未知子命令 {}\n{}",
             other,
-            "用法: mox-proot-distro recipe list|show <id>|apply <id> <distro>"
+            "用法: mox-proot-distro recipe list|show <id>|plan <id>|share <id> <distro>|apply <id> <distro>"
         ),
+    }
+}
+
+/// `snapshot create|list|restore|rm|clone`：秒级分支与回滚。
+///
+/// - `create <id> <名字>`：hardlink 复制当前 rootfs 成快照（几乎瞬时）；
+/// - `list [id]`：列出快照（id 省略时提示用法）；
+/// - `restore <id> <名字>`：原子回滚到某快照（旧 rootfs 暂存、失败自动回滚）；
+/// - `rm <id> <名字>`：删除快照；
+/// - `clone <源id> <新id>`：hardlink 克隆成新容器。
+fn cmd_snapshot(mgr: &DistroManager, root: &Path, args: &[&str]) -> String {
+    use crate::proot::snapshot as snap;
+    const USAGE: &str = "用法: mox-proot-distro snapshot create <id> <名字> | list <id> | restore <id> <名字> | rm <id> <名字> | clone <源id> <新id>";
+    let out = match args.first().copied() {
+        Some("create") => match (args.get(1), args.get(2)) {
+            (Some(id), Some(name)) => snap::create(mgr, root, id, name),
+            _ => return USAGE.to_string(),
+        },
+        Some("list") => match args.get(1) {
+            Some(id) => snap::list(root, id),
+            None => return USAGE.to_string(),
+        },
+        Some("restore") => match (args.get(1), args.get(2)) {
+            (Some(id), Some(name)) => snap::restore(mgr, root, id, name)
+                .map(|_| format!("✓ 已回滚 {} 到快照 {}（旧容器已暂存备查）", id, name)),
+            _ => return USAGE.to_string(),
+        },
+        Some("rm" | "remove" | "delete") => match (args.get(1), args.get(2)) {
+            (Some(id), Some(name)) => {
+                snap::remove(root, id, name).map(|_| format!("✓ 已删除快照 {}/{}", id, name))
+            }
+            _ => return USAGE.to_string(),
+        },
+        Some("clone") => match (args.get(1), args.get(2)) {
+            (Some(src), Some(dst)) => snap::clone(mgr, root, src, dst),
+            _ => return USAGE.to_string(),
+        },
+        Some(other) => return format!("snapshot: 未知子命令 {}\n{}", other, USAGE),
+        None => return USAGE.to_string(),
+    };
+    match out {
+        Ok(s) => s,
+        Err(e) => format!("snapshot: {}", e),
     }
 }
 
@@ -1255,13 +1506,13 @@ fn cmd_redeem(args: &[&str], mox_proot_root: &Path) -> String {
             Ok(o) => {
                 let mut out = String::new();
                 match o.opened {
-                    redeem::Opened::Via(via) => {
-                        out.push_str(&format!("已通过 {} 打开官网设备绑定页：\n  {}\n", via, o.url))
-                    }
-                    redeem::Opened::Failed => out.push_str(&format!(
-                        "未能自动唤起浏览器，请手动打开：\n  {}\n",
-                        o.url
+                    redeem::Opened::Via(via) => out.push_str(&format!(
+                        "已通过 {} 打开官网设备绑定页：\n  {}\n",
+                        via, o.url
                     )),
+                    redeem::Opened::Failed => {
+                        out.push_str(&format!("未能自动唤起浏览器，请手动打开：\n  {}\n", o.url))
+                    }
                 }
                 out.push_str(&format!(
                     "\n页面步骤：登录（GitHub）→ 点「绑定此设备」→ 自动回到本终端。\n\
@@ -1281,7 +1532,12 @@ fn cmd_redeem(args: &[&str], mox_proot_root: &Path) -> String {
                     out.push_str("  （无授权——未购买/未兑换，或授权已吊销）\n");
                 } else {
                     for e in &ents {
-                        out.push_str(&format!("  {}  档位 {}  {}\n", e.product_id, e.tier, exp_text(e.exp)));
+                        out.push_str(&format!(
+                            "  {}  档位 {}  {}\n",
+                            e.product_id,
+                            e.tier,
+                            exp_text(e.exp)
+                        ));
                     }
                 }
                 if let Some(d) = redeem::load_device(mox_proot_root) {
@@ -1359,15 +1615,18 @@ fn cmd_list(mgr: &DistroManager) -> String {
         out.push_str("  （无）\n");
     }
     for d in &installed {
-        out.push_str(&format!(
-            "  {:<12} {}\n",
-            d.id,
-            d.rootfs.display()
-        ));
+        out.push_str(&format!("  {:<12} {}\n", d.id, d.rootfs.display()));
     }
-    out.push_str(&format!("\n{}\n", paint("可安装（proot-distro install <id>）：", C_BOLD)));
+    out.push_str(&format!(
+        "\n{}\n",
+        paint("可安装（proot-distro install <id>）：", C_BOLD)
+    ));
     for s in crate::proot::distro::builtin_specs() {
-        let mark = if installed.iter().any(|d| d.id == s.id) { "（已安装）" } else { "" };
+        let mark = if installed.iter().any(|d| d.id == s.id) {
+            "（已安装）"
+        } else {
+            ""
+        };
         out.push_str(&format!(
             "  {:<12} {:<8} {}{} 约{}MB\n",
             s.id, s.version, s.name, mark, s.size_mb
@@ -1412,9 +1671,9 @@ fn cmd_install(mgr: &DistroManager, args: &[&str]) -> String {
     }
     // 等待区内容池：低频出现、非 TTY/CI 自动禁用、当日不重复（手册 §9）。
     // 只写 stderr，绝不混入 --json 的 stdout 数据流。
-    if let Some(line) = crate::proot::delight::pick_line(
-        crate::proot::delight::ContentScene::DownloadWait,
-    ) {
+    if let Some(line) =
+        crate::proot::delight::pick_line(crate::proot::delight::ContentScene::DownloadWait)
+    {
         eprintln!("  {}", line);
     }
     let mut progress: crate::ProgressCallback = Box::new(|msg, done, total| {
@@ -1478,7 +1737,9 @@ fn cmd_list_json(mgr: &DistroManager) -> String {
     let installed = mgr.list_installed().unwrap_or_default();
     let mut out = String::from("{\"installed\":[");
     for (i, d) in installed.iter().enumerate() {
-        if i > 0 { out.push(','); }
+        if i > 0 {
+            out.push(',');
+        }
         out.push_str(&format!(
             "{{\"id\":\"{}\",\"rootfs\":\"{}\",\"ready\":{}}}",
             json_escape(&d.id),
@@ -1488,11 +1749,17 @@ fn cmd_list_json(mgr: &DistroManager) -> String {
     }
     out.push_str("],\"available\":[");
     for (i, s) in crate::proot::distro::builtin_specs().iter().enumerate() {
-        if i > 0 { out.push(','); }
+        if i > 0 {
+            out.push(',');
+        }
         let ready = installed.iter().any(|d| d.id == s.id && d.initialized);
         out.push_str(&format!(
             "{{\"id\":\"{}\",\"name\":\"{}\",\"version\":\"{}\",\"size_mb\":{},\"installed\":{}}}",
-            json_escape(s.id), json_escape(s.name), json_escape(s.version), s.size_mb, ready
+            json_escape(s.id),
+            json_escape(s.name),
+            json_escape(s.version),
+            s.size_mb,
+            ready
         ));
     }
     out.push_str("]}");
@@ -1506,10 +1773,16 @@ fn cmd_versions_json(args: &[&str]) -> String {
     };
     match DistroManager::find_spec(id) {
         Ok(spec) => {
-            let vs: Vec<String> = spec.versions.iter().map(|v| format!("\"{}\"", json_escape(v))).collect();
+            let vs: Vec<String> = spec
+                .versions
+                .iter()
+                .map(|v| format!("\"{}\"", json_escape(v)))
+                .collect();
             format!(
                 "{{\"id\":\"{}\",\"default\":\"{}\",\"versions\":[{}]}}",
-                json_escape(spec.id), json_escape(spec.version), vs.join(",")
+                json_escape(spec.id),
+                json_escape(spec.version),
+                vs.join(",")
             )
         }
         Err(e) => format!("{{\"error\":\"{}\"}}", json_escape(&e.to_string())),
@@ -1535,10 +1808,16 @@ fn install_hint(id: &str, mgr: &DistroManager) -> String {
     // 失败仅警告——启动器是便利层，不该阻断安装本身。
     let bin_dir = launcher::default_bin_dir();
     match launcher::write_launcher(&bin_dir, id) {
-        Ok(p) => out.push_str(&format!("启动器已就绪：直接输入 {} 即可进容器（{}）\n", id, p.display())),
+        Ok(p) => out.push_str(&format!(
+            "启动器已就绪：直接输入 {} 即可进容器（{}）\n",
+            id,
+            p.display()
+        )),
         Err(e) => out.push_str(&format!(
             "{} 启动器写入失败（{}），可用 mox-proot-distro launch mx:{} 进入\n",
-            paint("警告：", C_YELLOW), e, id
+            paint("警告：", C_YELLOW),
+            e,
+            id
         )),
     }
     // 容器内控制台入口 mox（roadmap §3：固定命令，不开放自定义）。
@@ -1551,7 +1830,8 @@ fn install_hint(id: &str, mgr: &DistroManager) -> String {
         )),
         Err(e) => out.push_str(&format!(
             "{} 控制台脚本写入失败（{}），容器内可用 mox-proot-distro 排障\n",
-            paint("警告：", C_YELLOW), e
+            paint("警告：", C_YELLOW),
+            e
         )),
     }
     // 函数块覆盖全部已装容器（旧块整块替换，幂等）。
@@ -1691,7 +1971,11 @@ fn cmd_wizard(args: &[&str]) -> String {
     }
 
     // 3) 落盘启动器 + 控制台 + 教学提示（install_hint 复用同一套）。
-    out.push_str(&str::replace(&install_hint(&distro, &mgr), "安装完成。\n", ""));
+    out.push_str(&str::replace(
+        &install_hint(&distro, &mgr),
+        "安装完成。\n",
+        "",
+    ));
     out.push_str(&format!(
         "\n接下来：\n  mox-proot-distro launch mx:{d}    # 直接进容器\n  {d}                                  # 启动器（已落盘）\n  mox-proot-distro env {d}            # 查中文环境\n  容器内输入 mox                        # 管理控制台（固定命令）\n",
         d = distro
@@ -1921,7 +2205,9 @@ pub fn launch_spec(root: &Path, spec: &str, tail: &[String]) -> ProotResult<i32>
         let user = links::load_user_links().unwrap_or_default();
         match links::resolve(spec, &user)? {
             ResolvedLink::Distro(id) => (id, None),
-            ResolvedLink::Url(urls) => (links::strip_mx(spec).unwrap_or("").to_string(), Some(urls)),
+            ResolvedLink::Url(urls) => {
+                (links::strip_mx(spec).unwrap_or("").to_string(), Some(urls))
+            }
         }
     } else {
         mgr.check_id(spec)?; // P1：id 白名单（防路径穿越，与 DistroManager 同源）
@@ -1937,7 +2223,10 @@ pub fn launch_spec(root: &Path, spec: &str, tail: &[String]) -> ProotResult<i32>
             mgr.install_custom(&id, &tar, None, &mut progress)?;
         } else {
             let specd = DistroManager::find_spec(&id)?;
-            eprintln!("mox-proot: {} 未安装，开始自动安装（{} {}）…", id, specd.name, specd.version);
+            eprintln!(
+                "mox-proot: {} 未安装，开始自动安装（{} {}）…",
+                id, specd.name, specd.version
+            );
             mgr.install(&specd, None, &mut progress)?;
         }
     }
@@ -1956,7 +2245,11 @@ fn download_first_available(mgr: &DistroManager, urls: &[String]) -> ProotResult
             .split('?')
             .next()
             .unwrap_or("rootfs.tar");
-        let fname = if fname.is_empty() { "rootfs.tar" } else { fname };
+        let fname = if fname.is_empty() {
+            "rootfs.tar"
+        } else {
+            fname
+        };
         let out = mgr.cache_dir().join(fname);
         if out.exists() {
             return Ok(out);
@@ -1972,7 +2265,9 @@ fn download_first_available(mgr: &DistroManager, urls: &[String]) -> ProotResult
         // 失败保留 .part 供下次续传，但清掉可能被误判为完整的正式文件
         let _ = std::fs::remove_file(&out);
     }
-    Err(ProotError::DownloadRequired(urls.first().cloned().unwrap_or_default()))
+    Err(ProotError::DownloadRequired(
+        urls.first().cloned().unwrap_or_default(),
+    ))
 }
 
 fn fs_create_dir_all(p: &Path) -> ProotResult<()> {
@@ -2036,9 +2331,9 @@ pub fn parse_engine_opts(args: &[String]) -> Result<ExecIntoOpts, String> {
             "-0" | "--root-id" => o.fake_root = Some(true),
             other => {
                 return Err(format!(
-                    "login/shell 不支持选项 {}（可用 -b/-w/-e/-v/-0，或放到 `--` 之后作为容器内命令）",
-                    other
-                ))
+                "login/shell 不支持选项 {}（可用 -b/-w/-e/-v/-0，或放到 `--` 之后作为容器内命令）",
+                other
+            ))
             }
         }
         i += 1;
@@ -2116,7 +2411,10 @@ pub fn exec_into_with_opts(
     // 宿主侧收尾（exit 语义降级说明见 settings.rs 模块文档）。
     if let Ok(s) = Settings::load_user() {
         if let Some(exit) = s.exit_cmd(id) {
-            let _ = std::process::Command::new("sh").arg("-c").arg(exit).status();
+            let _ = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(exit)
+                .status();
         }
     }
     Ok(code)
@@ -2172,14 +2470,24 @@ fn proot_native(args: &[&str], _mox_proot_root: &Path) -> String {
                 }
             }
             "-v" | "--verbose" => verbose = verbose.saturating_add(1),
-            "-w" | "--cwd" => cwd = it.next().map(|s| s.to_string()).unwrap_or_else(|| "/".into()),
+            "-w" | "--cwd" => {
+                cwd = it
+                    .next()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "/".into())
+            }
             "-b" | "--bind" => {
                 if let Some(b) = it.next() {
                     binds.push(b.to_string());
                 }
             }
             "-h" | "--help" => return PROOT_HELP.to_string(),
-            other => return format!("proot: 暂不支持参数 {}（mox-proot 引擎内嵌，UI 启动或 proot-distro login）", other),
+            other => {
+                return format!(
+                    "proot: 暂不支持参数 {}（mox-proot 引擎内嵌，UI 启动或 proot-distro login）",
+                    other
+                )
+            }
         }
     }
     let Some(rootfs) = rootfs else {
@@ -2209,7 +2517,7 @@ const HELP: &str = "proot-distro（mox-proot 兼容实现）
   proot-distro net [id]                  网络边界报告（不带 id 看宿主）
   proot-distro env <id>                  预览容器登录时注入的环境（中文排查）
   proot-distro launch <mx:名字|id> [-- cmd...]  启动（未装自动装，id 与短链互通）
-  proot-distro recipe list|show <id>|apply <id> <distro>  一键配方（桌面/VNC/noVNC）
+  proot-distro recipe list|show <id>|plan <id>|share <id> <distro>|apply <id> <distro>  一键配方（桌面/VNC/noVNC）
   proot-distro fan login|redeem <code>|status   粉丝专属解锁（灰度中，默认隐藏）
   proot-distro redeem login|status|check       商品授权：绑定设备 + 在线校验
   proot-distro access status|sync             统一访问面（粉丝+授权融合；粉丝默认隐藏）
@@ -2284,7 +2592,13 @@ mod tests {
         let mut buf = Vec::new();
         print_usage(&mut buf);
         let text = String::from_utf8(buf).unwrap();
-        for frag in ["help | -h | --help", "--version | -V", "login", "tui", "mx:<名字>"] {
+        for frag in [
+            "help | -h | --help",
+            "--version | -V",
+            "login",
+            "tui",
+            "mx:<名字>",
+        ] {
             assert!(text.contains(frag), "帮助缺少 {frag}：\n{text}");
         }
         assert!(text.contains("mox-proot -r ~/ubuntu -- bash"));
@@ -2480,7 +2794,8 @@ mod tests {
     /// redeem check：有新鲜缓存时离线展示授权（含「永久」文案）。
     #[test]
     fn redeem_check_reads_cache_offline() {
-        let root = std::env::temp_dir().join(format!("mox-proot-redeem-check-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("mox-proot-redeem-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         // P0-1 后门禁 fail-closed：测试缓存也必须带本机设备身份 + 服务端签名，
@@ -2531,7 +2846,8 @@ mod tests {
                 let _ = s.flush();
             }
         });
-        let root = std::env::temp_dir().join(format!("mox-proot-redeem-status-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("mox-proot-redeem-status-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::env::set_var(
             redeem::ENTITLEMENT_API_ENV,
@@ -2565,6 +2881,28 @@ mod tests {
         assert!(out.contains("/dev:/dev"));
     }
 
+    /// --dry-run 计划渲染：只描述不执行，覆盖 rootfs/bind/env/exec 全部要素。
+    #[test]
+    fn describe_plan_renders_full_plan() {
+        use crate::proot::ProotConfig;
+        let mut cfg = ProotConfig::new(std::path::Path::new("/data/rootfs"));
+        cfg.fake_root = true;
+        cfg.bindings.push(("/dev".into(), "/dev".into()));
+        let env = vec!["FOO=bar".to_string()];
+        let cmd = vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "echo hi there".to_string(),
+        ];
+        let out = super::describe_plan(&cfg, &cmd, &env);
+        assert!(out.contains("未真实执行"));
+        assert!(out.contains("/data/rootfs"));
+        assert!(out.contains("fake_root: true"));
+        assert!(out.contains("/dev <- /dev"));
+        assert!(out.contains("FOO=bar"));
+        assert!(out.contains("echo hi there"));
+    }
+
     /// -h/--help：哨兵空错误——run_native 据此走 stdout 用法 + 退出 0
     /// （安装脚本自检依赖此退出码语义）。
     #[test]
@@ -2580,7 +2918,8 @@ mod tests {
     /// -b 绑定语义：上游 `host:guest`（host 在前），parse_binding 返回
     /// `(guest, host)`——顺序错了会把宿主路径当 guest 挂，隔离直接反了。
     #[test]
-    fn parse_binding_host_first() {        assert_eq!(
+    fn parse_binding_host_first() {
+        assert_eq!(
             parse_binding("/data/data/x:/rf").unwrap(),
             ("/rf".to_string(), "/data/data/x".to_string())
         );
@@ -2612,8 +2951,7 @@ mod tests {
         assert!(err.contains("缺少 -r"));
 
         // rootfs 不存在报错。
-        let err = parse_native_args(&["-r".to_string(), "/no/such/dir".to_string()])
-            .unwrap_err();
+        let err = parse_native_args(&["-r".to_string(), "/no/such/dir".to_string()]).unwrap_err();
         assert!(err.contains("rootfs 目录不存在"));
 
         // -R + -0 + -w + -e + -- 命令切分。
@@ -2690,6 +3028,24 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("rootfs 目录不存在"), "{}", err);
         assert!(err.contains("./definitely-no-such-rootfs-xyz"), "{}", err);
+    }
+
+    /// --dry-run 回归：rootfs 尚未创建时仍能解析并渲染计划（只做词法绝对化）。
+    #[test]
+    fn dry_run_allows_missing_rootfs() {
+        let na = super::parse_native_args_inner(
+            &["-r".to_string(), "./no-such-rootfs-dryrun".to_string()],
+            false,
+        )
+        .unwrap();
+        assert!(na.config.rootfs.is_absolute(), "dry-run 也要给出绝对路径");
+        assert!(na.config.rootfs.ends_with("no-such-rootfs-dryrun"));
+        // 同一路径在真实执行模式必须仍被拦下（fail-fast 语义不回退）。
+        assert!(
+            parse_native_args(&["-r".to_string(), "./no-such-rootfs-dryrun".to_string(),])
+                .unwrap_err()
+                .contains("rootfs 目录不存在")
+        );
     }
 
     /// 【审计 B1 回归】dsh-Go 启动前缀里的 `--sysvipc` / `-L` 应被接受
@@ -2855,7 +3211,10 @@ mod launch_tests {
             tail_after_dashdash(&v(&["-r", "mx:alpine", "--", "vim", "-R"])),
             vec!["vim".to_string(), "-R".to_string()]
         );
-        assert_eq!(tail_after_dashdash(&v(&["-r", "mx:alpine"])), Vec::<String>::new());
+        assert_eq!(
+            tail_after_dashdash(&v(&["-r", "mx:alpine"])),
+            Vec::<String>::new()
+        );
         assert_eq!(tail_after_dashdash(&v(&["--"])), Vec::<String>::new());
         // 只认第一个 --。
         assert_eq!(
@@ -2879,8 +3238,16 @@ mod launch_tests {
 
         // 已安装：预览里应含文件里的 LANG 与文件路径提示。
         let out = proot_distro(&["env", "fake"], &root);
-        assert!(out.contains("LANG=zh_CN.UTF-8"), "env 文件值应进预览: {}", out);
-        assert!(out.contains("etc/mox-proot/env"), "应提示 env 文件路径: {}", out);
+        assert!(
+            out.contains("LANG=zh_CN.UTF-8"),
+            "env 文件值应进预览: {}",
+            out
+        );
+        assert!(
+            out.contains("etc/mox-proot/env"),
+            "应提示 env 文件路径: {}",
+            out
+        );
         assert!(out.contains("存在"), "应标记文件已存在: {}", out);
 
         // 无参数：用法提示。
@@ -2922,11 +3289,25 @@ mod launch_tests {
     /// P1：`--` 之前的 -b/-w/-e/-v/-0 不再静默丢弃，而是解析成结构化覆盖。
     #[test]
     fn engine_opts_are_parsed_not_dropped() {
-        let args: Vec<String> = ["-b", "/sdcard:/sdcard", "-w", "/root",
-                                 "-e", "FOO=bar", "-v", "-v", "-0"]
-            .iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = [
+            "-b",
+            "/sdcard:/sdcard",
+            "-w",
+            "/root",
+            "-e",
+            "FOO=bar",
+            "-v",
+            "-v",
+            "-0",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let o = parse_engine_opts(&args).unwrap();
-        assert_eq!(o.binds, vec![("/sdcard".to_string(), "/sdcard".to_string())]);
+        assert_eq!(
+            o.binds,
+            vec![("/sdcard".to_string(), "/sdcard".to_string())]
+        );
         assert_eq!(o.cwd.as_deref(), Some("/root"));
         assert_eq!(o.env, vec![("FOO".to_string(), "bar".to_string())]);
         assert_eq!(o.verbose, 2);
@@ -2958,13 +3339,25 @@ mod launch_tests {
         std::env::set_var("MOX_SECCOMP", "1");
         std::env::remove_var("MOX_DBG");
         crate::proot::ptrace::set_verbose(0);
-        assert!(crate::proot::ptrace::seccomp_active(), "仅 seccomp 时应启用");
+        assert!(
+            crate::proot::ptrace::seccomp_active(),
+            "仅 seccomp 时应启用"
+        );
         crate::proot::ptrace::set_verbose(1);
-        assert!(!crate::proot::ptrace::seccomp_active(), "-v 时 seccomp 必须让位");
+        assert!(
+            !crate::proot::ptrace::seccomp_active(),
+            "-v 时 seccomp 必须让位"
+        );
         // 恢复现场
         crate::proot::ptrace::set_verbose(if old_v { 1 } else { 0 });
-        match old_dbg { Some(v) => std::env::set_var("MOX_DBG", v), None => std::env::remove_var("MOX_DBG") }
-        match old_sec { Some(v) => std::env::set_var("MOX_SECCOMP", v), None => std::env::remove_var("MOX_SECCOMP") }
+        match old_dbg {
+            Some(v) => std::env::set_var("MOX_DBG", v),
+            None => std::env::remove_var("MOX_DBG"),
+        }
+        match old_sec {
+            Some(v) => std::env::set_var("MOX_SECCOMP", v),
+            None => std::env::remove_var("MOX_SECCOMP"),
+        }
     }
 
     // ===== 2026-11-11 全仓审计回归：login/shell 的 -b 绑定不再被静默吞掉 =====
@@ -3004,5 +3397,4 @@ mod launch_tests {
         let out2 = cmd_shell(&mgr, &["ubuntu", "-w", "/root"]);
         assert!(out2.contains("不支持参数"), "{}", out2);
     }
-
 }

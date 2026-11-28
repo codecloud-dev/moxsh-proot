@@ -13,9 +13,34 @@
 
 > 尚未发布的改动合并后写在这里，发布时归入对应版本段落。
 
-### 新增 / 修复 / 变更
+### 新增
 
-- _（暂无待发布条目）_
+- **容器秒级快照 / 克隆**：`snapshot create|list|restore|rm|clone` 子命令。用 hardlink
+  在瞬间分支已装好的发行版（几乎不占空间），装桌面/跑配方前留回滚点，试坏秒回滚；
+  复用 `restore` 的「暂存 → 校验 → 原子 rename → 失败回滚」原语。文档如实声明隔离边界：
+  hardlink 共享 inode，原地写会穿透，强隔离请用 `backup` 真拷贝。
+- **配方 dry-run / 差异预览**：`recipe plan <id>`（别名 `dry-run`）静态分析脚本，列出
+  「将装哪些包 / 写哪些文件 / 动哪些配置」并给出脚本 SHA-256 摘要；零副作用、不执行，
+  装前先看清楚。
+- **配方分享**：`recipe share <id> <distro>` 生成可复制的 `mx:` 启动 + apply 命令。
+  核实官网 `/go` 是仓库导航页而非内容短链，故不伪造链接，改用已有短链/文档入口。
+- **端口转发助手**：`net forward <服务名|端口>`、`--list`、`--plan`。PRoot 共享宿主网络
+  栈、容器端口直接可见，故助手做端口探测 + 手机本地访问地址 + 常见服务预设
+  （VNC/noVNC/SSH/HTTP/Jupyter），并提示特权端口风险。
+- **seccomp 显式开关**：`--seccomp` / `--no-seccomp` 等价于设置/清除 `MOX_SECCOMP`，
+  不必再记环境变量。默认仍关闭（行为变更高风险，诊断模式 `-v` 下自动让位）。
+
+### 修复
+
+- **`--dry-run` 被 rootfs 存在性校验挡下**：规划模式下 rootfs 可尚未安装，改为只做
+  词法绝对化、跳过存在性校验；真实执行仍保持 fail-fast 语义不变。
+- **默认 shell 统一读 `SHELL`**：CLI 与 ptrace 引擎兜底共用 `default_shell()`（读 SHELL、
+  校验绝对路径、回退 `/bin/sh`），极简 rootfs 只有 `/bin/bash` 时不再 127 退出；同时修复
+  argv 为空时 `execve` 的 `argv[0]` 为 NULL 的隐患（补上选中的 shell 作为 argv[0]）。
+- **源码注释版本号**：「对齐上游 6.x」统一改为「proot-me（v5.5.0 / master）」，
+  与实际发布线一致。
+- **/proc/self/fd 脱敏测试固化**：readlink 返回缓冲本就经 `handle_exit_restore` 的
+  host→guest 反推脱敏，补回归测试防止后续回退（文心审计项核实后确认代码已覆盖）。
 
 ## [0.9.2] - 2026-11-19
 

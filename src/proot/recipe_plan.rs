@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 
 use crate::proot::recipe::RecipeIndex;
-use crate::proot::{ProotError, ProotResult};
+use crate::proot::ProotResult;
 
 /// 配方预览报告。
 #[derive(Debug, Clone, Default)]
@@ -114,7 +114,7 @@ pub fn analyze(recipe_id: &str, recipe_name: &str, script: &str, gated: bool) ->
         }
 
         // 1) 包安装：pkginstall / apt-get install / apt install / apk add / yum|dnf install / pacman -S。
-        for (cmd, skip) in [
+        for (cmd, _skip) in [
             ("pkginstall", 1usize),
             ("apt-get install", 2),
             ("apt install", 2),

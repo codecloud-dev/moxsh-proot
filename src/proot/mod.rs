@@ -3,8 +3,7 @@
 //! 目标：在无 root 的安卓上，通过 ptrace 用户态 syscall 拦截 + 路径翻译，
 //! 让完整 Linux 发行版（Ubuntu/Debian/Kali/Alpine + 自定义 rootfs）直接运行。
 //!
-//! **对齐上游 proot-me（v5.5.0 / master）（proot-me/proot；写作时上游 release 为 v5.4.1 / master 2026-09，
-//! 行为基线即任务口径的 6.1.0+ 行为线），不抄其代码，仅对齐行为**：
+//! 对齐上游 proot-me v5.5.0（2026-10）的行为，不抄其代码，仅对齐行为：
 //! - `-r`/`-R`：rootfs 隔离 + 推荐绑定集（见 [`translate::TranslateRules::with_recommended_bindings`]）
 //! - `-S`：`-0` + 最小绑定集（见 [`translate::TranslateRules::with_minimal_bindings`]）
 //! - `-0` fake root：伪装 uid/gid=0、伪造 chown/chroot 类 syscall 成功

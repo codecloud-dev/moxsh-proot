@@ -143,9 +143,14 @@ macro_rules! dbg_log {
 /// 子进程路径参数上限（Linux PATH_MAX）。
 const MAX_PATH: usize = 4096;
 
-/// per-tracee exit 还原缓冲缓存：`(slot, 缓冲地址, self-exe 覆盖值)`。
+/// per-tracee exit 还原缓冲缓存：`(slot, 缓冲地址, self-exe 覆盖值, 缓冲容量)`。
 /// enter 停写入、exit 停消费（见 [`Tracer::exit_bufs`] 文档）。
-type ExitBufEntry = (u8, u64, Option<String>);
+///
+/// `bufsiz` 取自调用方传入的缓冲容量（getcwd 的 size / readlink 的 bufsiz），
+/// 由 enter 停的 `slot+1` 寄存器读取。exit 停时该值可能已被返回值覆盖或
+/// 无法再可靠取得，故必须在 enter 缓存——还原写回按它 clamp，防止 guest
+/// 路径长于调用缓冲时多写 NUL 造成 1 字节越界（上游 5.5.0 同类修复）。
+type ExitBufEntry = (u8, u64, Option<String>, usize);
 type ExitBufMap = std::cell::RefCell<std::collections::HashMap<libc::pid_t, ExitBufEntry>>;
 
 /// aarch64/asm-generic 系统调用号（generic syscall ABI）。
@@ -191,6 +196,10 @@ pub mod sysnr {
     pub const RENAMEAT2: u64 = 276;
     /// faccessat2 —— 上游 v5.4.0 新增支持。
     pub const FACCESSAT2: u64 = 439;
+    /// fchmodat2(int dirfd, const char *path, mode_t mode, int flags)
+    /// —— 内核 6.6 / glibc 2.39+ 起 chmod 对符号链接改走此号。
+    /// 号 452 由 asm-generic/unistd.h 与 x86_64 unistd_64.h 共同确认。
+    pub const FCHMODAT2: u64 = 452;
     /// mknodat(int dirfd, const char *pathname, mode_t mode, dev_t dev)
     /// —— M4.1 补齐：dpkg 装 /dev 节点类包、静态 busybox mknod 走它。
     pub const MKNODAT: u64 = 33;
@@ -249,6 +258,12 @@ pub mod sysnr {
     pub const CHMOD: u64 = 0x8007;
     /// fchmodat(int dirfd, const char *path, mode_t mode, int flags) —— aarch64 53。
     pub const FCHMODAT: u64 = 53;
+    /// prctl(int option, ...) —— aarch64 generic 167 / x86_64 157。
+    /// 拦截 PR_GET_NO_NEW_PRIVS(39)：容器引擎已设 no_new_privs，须如实
+    /// 返回 1，否则 sudo-rs（26.04 默认）误判提权可行而报错。
+    pub const PRCTL: u64 = 167;
+    /// prctl option：查询 no_new_privs 标志（返回值 0/1）。
+    pub const PR_GET_NO_NEW_PRIVS: u64 = 39;
     /// fchmod(int fd, mode_t mode) —— fd 形无路径，aarch64 52；计划直通。
     pub const FCHMOD: u64 = 52;
     /// chown(const char *path, uid_t, gid_t) —— x86_64 老接口（92），哨兵 0x8008。
@@ -339,6 +354,9 @@ pub enum Op {
     FakeRootEnter,
     /// 仅 exit 阶段伪装返回值（getuid 系、setfsuid、getgroups、getresuid/gid）。
     FakeRootExit,
+    /// prctl：option 在 enter 的 arg0，需动态判定。仅 PR_GET_NO_NEW_PRIVS(39)
+    /// 在 exit 伪装返回 1（引擎已设 no_new_privs）；其余 option 直通。
+    PrctlDynamic,
     /// 直通（未拦截）——上游"未拦截即直通"语义。
     PassThrough,
 }
@@ -448,6 +466,7 @@ pub(crate) fn to_internal_nr(nr: u64) -> Option<u64> {
         235 => UTIMES,            // utimes 老接口
         261 => FUTIMESAT,         // futimesat 老接口
         268 => FCHMODAT,          // fchmodat
+        452 => FCHMODAT2,         // fchmodat2（内核 6.6 / glibc 2.39+）
         280 => UTIMENSAT,         // utimensat
         39 => GETPID,             // getpid
         56 => CLONE,              // clone
@@ -486,6 +505,7 @@ pub(crate) fn to_internal_nr(nr: u64) -> Option<u64> {
         115 => GETGROUPS,         // getgroups
         116 => SETGROUPS,         // setgroups
         117 => SETRESUID,         // setresuid
+        157 => PRCTL,             // prctl（x86_64；option=39 时须伪装 nnp）
         118 => GETRESUID,         // getresuid
         119 => SETRESGID,         // setresgid
         120 => GETRESGID,         // getresgid
@@ -524,6 +544,7 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
         UTIMES => 235,    // utimes 老接口
         FUTIMESAT => 261, // futimesat 老接口
         FCHMODAT => 268,  // fchmodat
+        FCHMODAT2 => 452, // fchmodat2
         UTIMENSAT => 280, // utimensat
         MMAP => 9,        // x86_64 mmap = 9（aarch64 222 恒等，见 not(x86_64) 分支）
         CLONE => 56,
@@ -548,6 +569,7 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
         EXECVEAT => 322,
         STATX => 332,
         EXIT_GROUP => 231,
+        PRCTL => 157,             // prctl（x86_64）
         GETUID => 102,
         GETGID => 104,
         SETUID => 105,
@@ -605,7 +627,8 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         // openat/newfstatat/faccessat2 的 flag 位（O_NOFOLLOW/
         // AT_SYMLINK_NOFOLLOW）在运行时动态覆写为 false，见
         // handle_syscall_stop 的 flag_says_nofollow。
-        OPENAT | NEWFSTATAT | MKDIRAT | MKNODAT | STATX | UTIMENSAT | FUTIMESAT | FCHMODAT => {
+        OPENAT | NEWFSTATAT | MKDIRAT | MKNODAT | STATX | UTIMENSAT | FUTIMESAT | FCHMODAT
+        | FCHMODAT2 => {
             SyscallPlan::rewrite(
                 Some(PathArg {
                     slot: 1,
@@ -621,6 +644,12 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
             }),
             None,
         ),
+        PRCTL => SyscallPlan {
+            op: Op::PrctlDynamic,
+            args: [None, None],
+            ret_buf_slot: None,
+            follow_paths: false,
+        },
         EXECVE => SyscallPlan::rewrite(
             Some(PathArg {
                 slot: 0,
@@ -889,7 +918,9 @@ fn flag_says_nofollow(internal: Option<u64>, regs: &Regs) -> bool {
     let (slot, flag) = match nr {
         sysnr::OPENAT => (2, O_NOFOLLOW),
         sysnr::OPEN => (1, O_NOFOLLOW),
-        sysnr::NEWFSTATAT | sysnr::FACCESSAT2 | sysnr::UTIMENSAT => (3, AT_SYMLINK_NOFOLLOW),
+        sysnr::NEWFSTATAT | sysnr::FACCESSAT2 | sysnr::UTIMENSAT | sysnr::FCHMODAT2 => {
+            (3, AT_SYMLINK_NOFOLLOW)
+        }
         sysnr::FCHOWNAT => (4, AT_SYMLINK_NOFOLLOW),
         _ => return false,
     };
@@ -1173,6 +1204,9 @@ fn read_child_argv(pid: libc::pid_t, addr: u64) -> ProotResult<Vec<String>> {
 /// 翻译器：持规则集，执行单次 enter/exit 改写（逻辑拆为方法以便复用与测试）。
 pub struct Tracer {
     pub rules: TranslateRules,
+    /// prctl(PR_GET_NO_NEW_PRIVS) 的 per-tracee 待处理标记（enter 写、exit 消费）。
+    /// 只有 option=39 的调用入集，exit 停据此把返回值压成 1。
+    prctl_nnp: std::cell::RefCell<std::collections::HashSet<libc::pid_t>>,
     /// per-tracee 的 fake root 待处理记录（enter 阶段写入，exit 阶段消费）。
     ///
     /// - `FakeRootEnter` 类（setuid/chown 系）：记录原 syscall 号，nr 已换成
@@ -1283,6 +1317,7 @@ impl Tracer {
     pub fn new(rules: TranslateRules) -> Tracer {
         Tracer {
             rules,
+            prctl_nnp: std::cell::RefCell::new(std::collections::HashSet::new()),
             neutered: std::cell::RefCell::new(std::collections::HashMap::new()),
             exit_bufs: std::cell::RefCell::new(std::collections::HashMap::new()),
             scratch: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1758,9 +1793,15 @@ impl Tracer {
         // [Tracer::exit_bufs] 文档）；缓存缺失（单测直调等）时退回寄存器
         // 直取——slot>=1 的参数槽在两架构 exit 停均存活。
         let cached = self.exit_bufs.borrow_mut().remove(&pid);
-        let (addr, exe_override) = match cached {
-            Some((s, a, ov)) if s == slot => (a, ov),
-            _ => (regs.arg(slot as usize), None),
+        let (addr, exe_override, bufsiz) = match cached {
+            Some((s, a, ov, cap)) if s == slot => (a, ov, cap),
+            // 缓存缺失（单测直调）：从 exit 停仍存活的 slot+1 读容量；
+            // getcwd 的 size 在 x0 之后的 x1，两架构 exit 停均未被覆盖。
+            _ => (
+                regs.arg(slot as usize),
+                None,
+                regs.arg(slot as usize + 1) as usize,
+            ),
         };
         if addr == 0 {
             return false;
@@ -1770,25 +1811,20 @@ impl Tracer {
         if ret <= 0 {
             return false;
         }
+        // 真实可写上限：调用方缓冲容量。bufsiz=0 属非法入参（内核不会
+        // 返回正 ret），保守按 ret 兜底避免完全不还原。
+        let cap = if bufsiz == 0 {
+            ret as usize + 1
+        } else {
+            bufsiz.min(ret as usize + 1)
+        };
         // `/proc/self/exe` 覆盖：初始 exec 的是 loader，exe 链接指向 loader
         // 文件；guest 视角必须是用户原始程序（见 initial_guest_prog 文档）。
         // 容量以原返回长度为安全下界（loader 宿主路径通常更长）。
         if let Some(prog) = exe_override {
-            let cap = ret as usize + 1;
             let mut bytes = prog.clone().into_bytes();
             bytes.push(0);
-            dbg_log!(
-                "[dbg] pid={} exe-restore prog={:?} ret={} addr={:#x} fits={}",
-                pid,
-                prog,
-                ret,
-                addr,
-                bytes.len() <= cap
-            );
-            if bytes.len() <= cap {
-                return self.write_ret_buf(pid, addr, &bytes, regs, ret as u64);
-            }
-            return false;
+            return self.write_ret_buf(pid, addr, &bytes, regs, ret as u64, cap);
         }
         let Ok(host) = read_child_cstr(pid, addr) else {
             return false;
@@ -1814,14 +1850,9 @@ impl Tracer {
         if guest == host {
             return false;
         }
-        let cap = ret as usize + 1; // 缓冲容量至少为返回长度 + NUL
         let mut bytes = guest.into_bytes();
         bytes.push(0);
-        // 返回缓冲容量由内核承诺（>= ret+1），超长场景不写，保持 host 路径。
-        if bytes.len() <= cap {
-            return self.write_ret_buf(pid, addr, &bytes, regs, ret as u64);
-        }
-        false
+        self.write_ret_buf(pid, addr, &bytes, regs, ret as u64, cap)
     }
 
     /// host→guest 反推失败时的兜底：防止 `pwd`/`getcwd` 把宿主绝对路径
@@ -1863,6 +1894,10 @@ impl Tracer {
     /// basename 对不上 → "Security violation" 退出 1（本地 glibc cat 无
     /// 此自检，故本地全绿 CI 红）。
     /// 返回 true = ret 被改过，调用方须写回寄存器。
+    ///
+    /// `cap` 是调用方缓冲的真实容量（enter 停缓存的 bufsiz）。byte 序列
+    /// 末字节是 NUL：按 `cap` clamp 时须保证 NUL 落在界内——超长时截到
+    /// `cap-1` 个内容字节再补 NUL（cap=1 时只写 NUL、ret=0），绝不越界写。
     fn write_ret_buf(
         &self,
         pid: libc::pid_t,
@@ -1870,11 +1905,21 @@ impl Tracer {
         bytes: &[u8],
         regs: &mut Regs,
         old_ret: u64,
+        cap: usize,
     ) -> bool {
-        match write_child_bytes(pid, addr, bytes) {
+        // bytes 末字节为 NUL；内容 = bytes[..len-1]。
+        let content = if bytes.last() == Some(&0) {
+            &bytes[..bytes.len() - 1]
+        } else {
+            bytes
+        };
+        let cap = cap.max(1); // 至少容纳一个 NUL
+        let keep = Self::clamped_ret_len(content.len(), cap);
+        let mut bounded = content[..keep].to_vec();
+        bounded.push(0);
+        match write_child_bytes(pid, addr, &bounded) {
             Ok(()) => {
-                dbg_log!("[dbg] pid={} exe-restore write=true", pid);
-                let new_ret = (bytes.len() - 1) as u64; // 不含 NUL
+                let new_ret = keep as u64; // 不含 NUL 的实际写入长度
                 if new_ret != old_ret {
                     regs.set_ret(new_ret);
                     return true;
@@ -1886,6 +1931,12 @@ impl Tracer {
                 false
             }
         }
+    }
+
+    /// 纯函数：给定内容长度与缓冲容量，返回 clamp 后应写回的字节数
+    /// （不含 NUL）。供单测钉死「不越界」语义，无需真实 tracee 内存。
+    fn clamped_ret_len(content_len: usize, cap: usize) -> usize {
+        content_len.min(cap.saturating_sub(1))
     }
 
     /// fake root：enter 阶段阉割身份类 syscall（对齐上游 fake_id0）。
@@ -2284,6 +2335,7 @@ impl Tracer {
                 tracees.remove(&pid);
                 in_syscall.remove(&pid);
                 self.neutered.borrow_mut().remove(&pid);
+                self.prctl_nnp.borrow_mut().remove(&pid);
                 self.exit_bufs.borrow_mut().remove(&pid);
                 self.scratch.borrow_mut().remove(&pid);
                 stealing.remove(&pid);
@@ -2301,6 +2353,7 @@ impl Tracer {
                 tracees.remove(&pid);
                 in_syscall.remove(&pid);
                 self.neutered.borrow_mut().remove(&pid);
+                self.prctl_nnp.borrow_mut().remove(&pid);
                 self.exit_bufs.borrow_mut().remove(&pid);
                 self.scratch.borrow_mut().remove(&pid);
                 stealing.remove(&pid);
@@ -2583,7 +2636,10 @@ impl Tracer {
                             // fake root 出口伪装与 setuid 系强制返 0（FakeRootExit/
                             // FakeRootEnter 改写后需 exit 把返回值压成 0）。
                             let needs_exit = plan.ret_buf_slot.is_some()
-                                || matches!(plan.op, Op::FakeRootExit | Op::FakeRootEnter);
+                                || matches!(
+                                    plan.op,
+                                    Op::FakeRootExit | Op::FakeRootEnter | Op::PrctlDynamic
+                                );
                             self.handle_syscall_stop(pid, true)?;
                             in_syscall.insert(pid, true);
                             let cont = if needs_exit {
@@ -2727,6 +2783,10 @@ impl Tracer {
         if entering {
             // ===== syscall enter =====
             let plan = syscall_plan(regs.nr());
+            // prctl(PR_GET_NO_NEW_PRIVS)：enter 记录 option，exit 压返回值 1。
+            if plan.op == Op::PrctlDynamic && regs.arg(0) == sysnr::PR_GET_NO_NEW_PRIVS {
+                self.prctl_nnp.borrow_mut().insert(pid);
+            }
             // exit 还原类（getcwd/readlinkat/readlink）：enter 停缓存
             // ret_buf_slot 指向的缓冲地址。exit 停 arg0 槽已被返回值覆盖
             // （x86_64 rax / aarch64 x0——getcwd 原始系统调用返回长度而非
@@ -2736,12 +2796,16 @@ impl Tracer {
                 // 结果将是 loader 宿主路径。记下 guest 原始程序，exit 停
                 // 覆盖返回缓冲（见 [Tracer::handle_exit_restore]）。
                 let exe_override = self.self_exe_override_for(pid, &plan, &regs);
+                // 缓冲容量来自紧邻的下一参数槽（getcwd size=slot1 /
+                // readlink bufsiz=slot2 / readlinkat bufsiz=slot3），enter
+                // 停此刻 arg 未被返回值覆盖，是唯一可靠读取时机。
+                let bufsiz = regs.arg(slot as usize + 1) as usize;
                 self.exit_bufs
                     .borrow_mut()
-                    .insert(pid, (slot, regs.arg(slot as usize), exe_override));
+                    .insert(pid, (slot, regs.arg(slot as usize), exe_override, bufsiz));
             }
             match plan.op {
-                Op::PassThrough | Op::RestoreOnExit | Op::FakeRootExit => {
+                Op::PassThrough | Op::RestoreOnExit | Op::FakeRootExit | Op::PrctlDynamic => {
                     // getresuid/getresgid（FakeRootExit 子类）需在 enter
                     // 缓存三个出参指针，exit 时 x0 已被返回值覆盖。
                     if self.neuter_enter(pid, &mut regs) {
@@ -2788,6 +2852,14 @@ impl Tracer {
             }
         } else {
             // ===== syscall exit =====
+            // prctl(PR_GET_NO_NEW_PRIVS)：引擎已设 no_new_privs，如实返回 1，
+            // 避免 sudo-rs 误判可提权。enter 未入集的 prctl 不在此处理。
+            let prctl_nnp = self.prctl_nnp.borrow_mut().remove(&pid);
+            if prctl_nnp {
+                regs.set_ret(1);
+                self.set_regs(pid, &regs, entering)?;
+                return Ok(());
+            }
             // 先走 fake root：map 命中（enter 阉割的 setuid/chown 系、
             // getresuid/gid）或 exit-only 伪装（getuid 系等）。
             let changed = self.apply_fake_root_exit(pid, &mut regs);
@@ -3297,6 +3369,39 @@ mod tests {
         assert!(stat > 0x1000 && lstat > 0x1000);
     }
 
+    /// fchmodat2：内核 6.6 / glibc 2.39+ 的 chmod 新号，须与 fchmodat
+    /// 同计划（dirfd 0 + path 1 跟随系，AT_SYMLINK_NOFOLLOW 运行时覆写）。
+    #[test]
+    fn plan_fchmodat2_matches_fchmodat() {
+        let a = syscall_plan_internal(sysnr::FCHMODAT2);
+        let b = syscall_plan_internal(sysnr::FCHMODAT);
+        assert_eq!(a.op, Op::RewriteOnEnter);
+        assert_eq!(a, b, "fchmodat2 计划须与 fchmodat 一致");
+        // 号由系统头确认：两架构均为 452。
+        assert_eq!(to_native_nr(sysnr::FCHMODAT2), 452);
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(to_internal_nr(452), Some(sysnr::FCHMODAT2));
+    }
+
+    /// prctl(PR_GET_NO_NEW_PRIVS)：动态 op + 双架构号映射。
+    /// option=39 时 exit 须返回 1；其余 prctl 直通内核。
+    #[test]
+    fn plan_prctl_get_nnp() {
+        let p = syscall_plan_internal(sysnr::PRCTL);
+        assert_eq!(p.op, Op::PrctlDynamic);
+        assert_eq!(sysnr::PR_GET_NO_NEW_PRIVS, 39);
+        assert_eq!(to_native_nr(sysnr::PRCTL), 157); // x86_64
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(to_internal_nr(157), Some(sysnr::PRCTL));
+        // 纯逻辑钉死：GET_NNP 入集后 exit 返回 1（此处只验集合语义，
+        // 寄存器改写需真实 tracee，见 handle_syscall_stop exit 分支）。
+        let t = Tracer::new(TranslateRules::new(Path::new("/")));
+        assert!(!t.prctl_nnp.borrow().contains(&42));
+        t.prctl_nnp.borrow_mut().insert(42);
+        assert!(t.prctl_nnp.borrow_mut().remove(&42));
+        assert!(t.prctl_nnp.borrow().is_empty());
+    }
+
     /// getcwd：仅 exit 反向还原。
     #[test]
     fn plan_getcwd_exit_only() {
@@ -3705,6 +3810,40 @@ mod tests {
         assert!(!can_fit(7, long.len()));
     }
 
+    /// readlink 越界修复（上游 5.5.0 同类）：还原后的 guest 路径不得
+    /// 超出调用方缓冲容量。钉死 clamp 语义——内容按 cap-1 截断给 NUL
+    /// 留位，cap=1 时 ret=0，绝不越界写。
+    #[test]
+    fn ret_buf_clamp_never_overflows() {
+        // 内容 100 字节，缓冲 8：只写 7 字节内容 + NUL，ret=7。
+        assert_eq!(Tracer::clamped_ret_len(100, 8), 7);
+        // 恰好放满：内容 7 + NUL = 8。
+        assert_eq!(Tracer::clamped_ret_len(7, 8), 7);
+        // 内容短于容量：原样。
+        assert_eq!(Tracer::clamped_ret_len(3, 8), 3);
+        // 容量 1：只能写 NUL，ret=0。
+        assert_eq!(Tracer::clamped_ret_len(5, 1), 0);
+        // cap=0 不 panic（saturating_sub）。
+        assert_eq!(Tracer::clamped_ret_len(5, 0), 0);
+        // 回归：修复前按 ret 推断容量，路径填满缓冲（内容长度 == bufsiz）
+        // 时 bytes = 内容 + NUL = bufsiz+1，越界 1 字节。修复后截到 bufsiz-1。
+        let bufsiz = 16usize;
+        let guest_len = bufsiz;
+        assert_eq!(guest_len + 1, bufsiz + 1); // 旧逻辑的写入长度：越界
+        assert_eq!(Tracer::clamped_ret_len(guest_len, bufsiz), bufsiz - 1);
+    }
+
+    /// fchmodat2 的 flags 槽（3）须识别 AT_SYMLINK_NOFOLLOW，
+    /// 否则对符号链接 chmod 会被错译成跟随到目标。
+    #[test]
+    fn fchmodat2_nofollow_flag_slot() {
+        let mut regs = Regs::default();
+        regs.x[3] = 0x100; // AT_SYMLINK_NOFOLLOW
+        assert!(flag_says_nofollow(Some(sysnr::FCHMODAT2), &regs));
+        regs.x[3] = 0;
+        assert!(!flag_says_nofollow(Some(sysnr::FCHMODAT2), &regs));
+    }
+
     /// exit 还原缓冲指针缓存（M5.1）：enter 停写 (slot, addr)，exit 停 arg0
     /// 槽已被返回值覆盖（原始 getcwd 返回**长度**而非指针，strace 实证
     /// `getcwd(...,4096) = 5`），不靠缓存则 read_child_cstr 拿长度当地址必
@@ -3713,7 +3852,9 @@ mod tests {
     fn exit_bufs_cached_addr_consumed() {
         let t = Tracer::new(TranslateRules::new(Path::new("/")));
         // 模拟 enter 停的缓存写入（handle_syscall_stop enter 分支）。
-        t.exit_bufs.borrow_mut().insert(7, (0, 0xDEAD, None));
+        t.exit_bufs
+            .borrow_mut()
+            .insert(7, (0, 0xDEAD, None, 4096));
         // 模拟 exit 停寄存器：x0 = 返回值（长度），arg0 原指针已不可见。
         let mut regs = Regs::default();
         regs.set_ret(5);

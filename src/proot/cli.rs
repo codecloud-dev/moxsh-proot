@@ -466,6 +466,7 @@ struct NativeArgs {
 /// `-b` 语法与上游一致：`host_path:guest_location`（host 在前）。
 /// guest_location 尾缀 `!` = 不反向还原（沿用本仓 translate 层语义）。
 /// 常规解析：rootfs 必须真实存在（启动引擎前的 fail-fast 语义，见审计 A4）。
+#[cfg(test)]
 fn parse_native_args(args: &[String]) -> Result<NativeArgs, String> {
     parse_native_args_inner(args, true)
 }

@@ -14,7 +14,7 @@
 //! 真实语义——不为缺少 netns 而假装做转发。零新依赖（只用 std::net），NDK 可编。
 
 use std::fmt::Write as _;
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// 常见容器内服务预设（端口 + 用途 + 访问提示）。
@@ -198,6 +198,6 @@ mod tests {
     fn probe_closed_port_returns_false() {
         // 选一个极可能无人监听的高位端口；即便碰巧被占也只是断言方向验证。
         let r = probe(1, Duration::from_millis(50));
-        assert_eq!(r, false); // 特权端口，普通环境不会监听
+        assert!(!r); // 特权端口，普通环境不会监听
     }
 }

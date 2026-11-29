@@ -255,7 +255,7 @@ pub fn remove(root: &Path, id: &str, name: &str) -> ProotResult<()> {
 }
 
 /// 克隆：把源容器 rootfs hardlink 成一个全新容器（新 id）。
-pub fn clone(mgr: &DistroManager, root: &Path, src: &str, dst: &str) -> ProotResult<String> {
+pub fn clone(mgr: &DistroManager, _root: &Path, src: &str, dst: &str) -> ProotResult<String> {
     mgr.check_id(src)?;
     mgr.check_id(dst)?;
     let src_rootfs = mgr.distro_rootfs(src);

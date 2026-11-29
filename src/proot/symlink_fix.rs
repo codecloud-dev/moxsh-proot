@@ -168,7 +168,10 @@ pub fn rewrite_link_in_place(link: &Path, rules: &TranslateRules) -> bool {
 /// - 顶层 `proc/sys/dev` 目录不下钻（虚拟文件系统/设备节点，无合法链接可修，
 ///   且防用户把宿主挂载点套进 rootfs 时走穿）；
 /// - 单条目失败（权限/竞争）跳过不中断；条数超 [`MAX_SCAN_ENTRIES`] 停。
-pub fn normalize_rootfs_symlinks(rootfs: &Path, rules: &TranslateRules) -> ProotResult<NormalizeStats> {
+pub fn normalize_rootfs_symlinks(
+    rootfs: &Path,
+    rules: &TranslateRules,
+) -> ProotResult<NormalizeStats> {
     let mut stats = NormalizeStats::default();
     if rootfs == Path::new("/") {
         return Ok(stats);
@@ -363,11 +366,26 @@ mod tests {
 
     #[test]
     fn relpath_math() {
-        assert_eq!(abs_to_rel(Path::new("/a/b/c"), Path::new("/a/b/d/e")), Path::new("../d/e"));
-        assert_eq!(abs_to_rel(Path::new("/a"), Path::new("/a/b")), Path::new("b"));
-        assert_eq!(abs_to_rel(Path::new("/a/b"), Path::new("/a")), Path::new(".."));
-        assert_eq!(abs_to_rel(Path::new("/"), Path::new("/bin/sh")), Path::new("bin/sh"));
-        assert_eq!(abs_to_rel(Path::new("/a/b"), Path::new("/")), Path::new("../.."));
+        assert_eq!(
+            abs_to_rel(Path::new("/a/b/c"), Path::new("/a/b/d/e")),
+            Path::new("../d/e")
+        );
+        assert_eq!(
+            abs_to_rel(Path::new("/a"), Path::new("/a/b")),
+            Path::new("b")
+        );
+        assert_eq!(
+            abs_to_rel(Path::new("/a/b"), Path::new("/a")),
+            Path::new("..")
+        );
+        assert_eq!(
+            abs_to_rel(Path::new("/"), Path::new("/bin/sh")),
+            Path::new("bin/sh")
+        );
+        assert_eq!(
+            abs_to_rel(Path::new("/a/b"), Path::new("/")),
+            Path::new("../..")
+        );
         assert_eq!(abs_to_rel(Path::new("/x"), Path::new("/x")), Path::new("."));
     }
 
@@ -380,7 +398,10 @@ mod tests {
         let g_target = Path::new("/bin/bash");
         let h_link_dir = rootfs.join("usr/local/bin");
         let h_target = rootfs.join("bin/bash");
-        assert_eq!(abs_to_rel(g_link_dir, g_target), abs_to_rel(&h_link_dir, &h_target));
+        assert_eq!(
+            abs_to_rel(g_link_dir, g_target),
+            abs_to_rel(&h_link_dir, &h_target)
+        );
     }
 
     #[test]
@@ -395,7 +416,10 @@ mod tests {
         let stats = normalize_rootfs_symlinks(&base, &rules).unwrap();
         assert_eq!(stats.links_seen, 2);
         assert_eq!(stats.rewritten, 2);
-        assert_eq!(fs::read_link(base.join("bin/sh")).unwrap(), Path::new("busybox"));
+        assert_eq!(
+            fs::read_link(base.join("bin/sh")).unwrap(),
+            Path::new("busybox")
+        );
         assert_eq!(
             fs::read_link(base.join("usr/local/bin/mybb")).unwrap(),
             Path::new("../../../bin/busybox")
@@ -420,8 +444,14 @@ mod tests {
         let stats = normalize_rootfs_symlinks(&base, &rules_b).unwrap();
         assert_eq!(stats.links_seen, 2);
         assert_eq!(stats.rewritten, 0);
-        assert_eq!(fs::read_link(base.join("bin/ls")).unwrap(), Path::new("busybox"));
-        assert_eq!(fs::read_link(base.join("bin/pself")).unwrap(), Path::new("/proc/self"));
+        assert_eq!(
+            fs::read_link(base.join("bin/ls")).unwrap(),
+            Path::new("busybox")
+        );
+        assert_eq!(
+            fs::read_link(base.join("bin/pself")).unwrap(),
+            Path::new("/proc/self")
+        );
         let _ = rules;
         fs::remove_dir_all(&base).ok();
     }
@@ -435,7 +465,10 @@ mod tests {
         let rules = TranslateRules::new(Path::new("/"));
         let stats = normalize_rootfs_symlinks(Path::new("/"), &rules).unwrap();
         assert_eq!(stats, NormalizeStats::default());
-        assert_eq!(fs::read_link(base.join("abslink")).unwrap(), Path::new("/nonexistent-xyz"));
+        assert_eq!(
+            fs::read_link(base.join("abslink")).unwrap(),
+            Path::new("/nonexistent-xyz")
+        );
         fs::remove_dir_all(&base).ok();
     }
 
@@ -532,7 +565,10 @@ mod tests {
         let mut rules = TranslateRules::new(&base);
         rules.add_binding("/tmp", "/tmp");
         // 普通文件：原样。
-        assert_eq!(resolve_host_path(Path::new("/tmp/x"), &rules, true), Path::new("/tmp/x"));
+        assert_eq!(
+            resolve_host_path(Path::new("/tmp/x"), &rules, true),
+            Path::new("/tmp/x")
+        );
         // 绑定区内即便有符号链接（host 语义）也不走查：交还内核。
         // （此处只验证路径形态不被改写，不依赖真实 /tmp 内容。）
         assert_eq!(

@@ -67,9 +67,18 @@ mod tests {
 
     #[test]
     fn join_handles_slashes() {
-        assert_eq!(join("https://x.dev/", "/device/code"), "https://x.dev/device/code");
-        assert_eq!(join("https://x.dev", "device/token"), "https://x.dev/device/token");
-        assert_eq!(join("https://x.dev///", "/fan/verify"), "https://x.dev/fan/verify");
+        assert_eq!(
+            join("https://x.dev/", "/device/code"),
+            "https://x.dev/device/code"
+        );
+        assert_eq!(
+            join("https://x.dev", "device/token"),
+            "https://x.dev/device/token"
+        );
+        assert_eq!(
+            join("https://x.dev///", "/fan/verify"),
+            "https://x.dev/fan/verify"
+        );
     }
 
     #[test]

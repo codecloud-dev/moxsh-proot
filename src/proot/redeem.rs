@@ -69,7 +69,8 @@ pub fn verify_entitlement_signature(ents: &[Entitlement], sig_b64: &str) -> bool
         Err(_) => return false,
     };
     let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
-    vk.verify(canonical_entitlement_blob(ents).as_bytes(), &sig).is_ok()
+    vk.verify(canonical_entitlement_blob(ents).as_bytes(), &sig)
+        .is_ok()
 }
 
 /// 设备身份文件相对 `$MOX_ROOT` 的位置（删容器不删它；删了=换设备，需重新绑定）。
@@ -212,7 +213,8 @@ pub fn generate_token() -> String {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0) as u64;
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut h: u64 =
+            0xcbf2_9ce4_8422_2325 ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         for b in t.to_le_bytes() {
             h ^= b as u64;
             h = h.wrapping_mul(0x1000_0000_01b3);
@@ -313,8 +315,7 @@ fn safe_override_url(env_val: &str, default: String) -> String {
     }
     if let Some(rest) = env_val.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
-        let is_local =
-            host == "localhost" || host == "127.0.0.1" || host.starts_with("127.0.0.1:");
+        let is_local = host == "localhost" || host == "127.0.0.1" || host.starts_with("127.0.0.1:");
         if is_local {
             return env_val.to_string();
         }
@@ -649,8 +650,12 @@ pub fn await_bind(listener: &TcpListener, expect_state: &str) -> ProotResult<()>
 
     match parse_ok_callback(&req) {
         Some((_, state)) if state == expect_state => Ok(()),
-        Some(_) => Err(ProotError::InvalidArg("回环 state 不匹配，已取消".to_string())),
-        None => Err(ProotError::InvalidArg("回环请求里没有有效绑定确认".to_string())),
+        Some(_) => Err(ProotError::InvalidArg(
+            "回环 state 不匹配，已取消".to_string(),
+        )),
+        None => Err(ProotError::InvalidArg(
+            "回环请求里没有有效绑定确认".to_string(),
+        )),
     }
 }
 
@@ -681,7 +686,11 @@ pub fn login(root: &Path) -> ProotResult<BindOutcome> {
     );
     let opened = open_browser(&url); // 开浏览器（失败也继续等，用户可手动开 URL）
     await_bind(&listener, &state)?;
-    Ok(BindOutcome { device: dev, url, opened })
+    Ok(BindOutcome {
+        device: dev,
+        url,
+        opened,
+    })
 }
 
 // ============================ 唤起手机浏览器 ============================
@@ -709,12 +718,18 @@ pub fn open_browser(url: &str) -> Opened {
     if try_launch("termux-open-url", &[url]) {
         return Opened::Via("termux-open-url".into());
     }
-    if try_launch("am", &["start", "-a", "android.intent.action.VIEW", "-d", url]) {
+    if try_launch(
+        "am",
+        &["start", "-a", "android.intent.action.VIEW", "-d", url],
+    ) {
         return Opened::Via("am".into());
     }
     for am in ["/system/bin/am", "/system/xbin/am"] {
         if std::path::Path::new(am).exists()
-            && try_launch(am, &["start", "-a", "android.intent.action.VIEW", "-d", url])
+            && try_launch(
+                am,
+                &["start", "-a", "android.intent.action.VIEW", "-d", url],
+            )
         {
             return Opened::Via(am.into());
         }
@@ -732,16 +747,22 @@ pub(crate) mod testkit {
     use super::*;
 
     /// `ok proot-pro pro 0\n` 的 Ed25519 签名（base64）。
-    pub const SIG_PROOT_PRO: &str = "OE3p5GJx2hi82OjOlRxN2bC2shpOPjYlohl8SZXCSiR2soCYa8AZbRAXMoKSMOpyn/1+M13a/D3LihZaF8QCCg==";
+    pub const SIG_PROOT_PRO: &str =
+        "OE3p5GJx2hi82OjOlRxN2bC2shpOPjYlohl8SZXCSiR2soCYa8AZbRAXMoKSMOpyn/1+M13a/D3LihZaF8QCCg==";
     /// `ok proot-pro pro 0\nok mox-proot-plus plus 4102444800\n` 的签名。
-    pub const SIG_TWO: &str = "hl5hEmw7LkvzK8q3xTkFnqL9krYwvmKQYj4S7EQf58CqeCZGm4HjI5sFfqGMLIYA0DYvhi6ABJzpdIwKqKpXAw==";
+    pub const SIG_TWO: &str =
+        "hl5hEmw7LkvzK8q3xTkFnqL9krYwvmKQYj4S7EQf58CqeCZGm4HjI5sFfqGMLIYA0DYvhi6ABJzpdIwKqKpXAw==";
 
     /// 落一份本机合法缓存：先写 device.toml（设备身份），再写带服务端签名的
     /// entitlements.toml，使 `has_entitlement` 的三连校验（设备 + token + 签名）全过。
     pub fn seed_legit_cache(root: &Path, ents: &[Entitlement], sig: &str) {
         save_device(
             root,
-            &DeviceInfo { token: "aaa".into(), name: "n".into(), platform: "linux".into() },
+            &DeviceInfo {
+                token: "aaa".into(),
+                name: "n".into(),
+                platform: "linux".into(),
+            },
         )
         .unwrap();
         save_ents(root, ents, Some(sig)).unwrap();
@@ -753,7 +774,11 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mox-proot-redeem-test-{}-{}", tag, std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "mox-proot-redeem-test-{}-{}",
+            tag,
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -763,7 +788,9 @@ mod tests {
     fn generate_token_is_32_lower_hex() {
         let t = generate_token();
         assert_eq!(t.len(), 32);
-        assert!(t.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+        assert!(t
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
         assert_ne!(t, generate_token(), "两次生成不应相同");
     }
 
@@ -810,7 +837,14 @@ mod tests {
 
     #[test]
     fn build_bind_url_amp_when_page_has_query() {
-        let u = build_bind_url("https://s/bind.html?x=1", "http://127.0.0.1:1/done", "s", "t", "n", "linux");
+        let u = build_bind_url(
+            "https://s/bind.html?x=1",
+            "http://127.0.0.1:1/done",
+            "s",
+            "t",
+            "n",
+            "linux",
+        );
         assert!(u.contains("bind.html?x=1&redirect="));
     }
 
@@ -841,18 +875,26 @@ mod tests {
 
     // ---- 授权缓存 ----
     // 预生成的有效签名样本，用于离线构造合法缓存做测试。
-    const SIG_SINGLE: &str = "OE3p5GJx2hi82OjOlRxN2bC2shpOPjYlohl8SZXCSiR2soCYa8AZbRAXMoKSMOpyn/1+M13a/D3LihZaF8QCCg=="; // ok proot-pro pro 0
-    const SIG_TWO: &str = "hl5hEmw7LkvzK8q3xTkFnqL9krYwvmKQYj4S7EQf58CqeCZGm4HjI5sFfqGMLIYA0DYvhi6ABJzpdIwKqKpXAw=="; // 上面 + ok mox-proot-plus plus 4102444800
-    const SIG_EMPTY: &str = "efGAaXXpFmzW5T8OMWKGwTsh1saDaHRkO7zL27QBlhWuu6diaae/+Pkf/sdiXrGYeIXVMCMV9WDR2QKEmn2oCQ=="; // 空清单
-    const SIG_PAST: &str = "FcKVmi5M263tUk9Lng9iSVCgag0xGQ62LddaLIwrif24PZeV4gm7NKzzjTyMeG5R3XCrlO60gl5WYCaQ29AnCA=="; // ok proot-pro pro 1000000000
+    const SIG_SINGLE: &str =
+        "OE3p5GJx2hi82OjOlRxN2bC2shpOPjYlohl8SZXCSiR2soCYa8AZbRAXMoKSMOpyn/1+M13a/D3LihZaF8QCCg=="; // ok proot-pro pro 0
+    const SIG_TWO: &str =
+        "hl5hEmw7LkvzK8q3xTkFnqL9krYwvmKQYj4S7EQf58CqeCZGm4HjI5sFfqGMLIYA0DYvhi6ABJzpdIwKqKpXAw=="; // 上面 + ok mox-proot-plus plus 4102444800
+    const SIG_EMPTY: &str =
+        "efGAaXXpFmzW5T8OMWKGwTsh1saDaHRkO7zL27QBlhWuu6diaae/+Pkf/sdiXrGYeIXVMCMV9WDR2QKEmn2oCQ=="; // 空清单
+    const SIG_PAST: &str =
+        "FcKVmi5M263tUk9Lng9iSVCgag0xGQ62LddaLIwrif24PZeV4gm7NKzzjTyMeG5R3XCrlO60gl5WYCaQ29AnCA=="; // ok proot-pro pro 1000000000
     const FUTURE_EXP: u64 = 4102444800; // 2100-01-01
-    const PAST_EXP: u64 = 1000000000;  // 2001-09-09
+    const PAST_EXP: u64 = 1000000000; // 2001-09-09
 
     /// 构造一份「本机合法」缓存：先落设备身份，再写带服务端签名的缓存。
     fn seed_legit(root: &Path, ents: &[Entitlement], sig: &str) {
         save_device(
             root,
-            &DeviceInfo { token: "aaa".into(), name: "n".into(), platform: "linux".into() },
+            &DeviceInfo {
+                token: "aaa".into(),
+                name: "n".into(),
+                platform: "linux".into(),
+            },
         )
         .unwrap();
         save_ents(root, ents, Some(sig)).unwrap();
@@ -865,8 +907,16 @@ mod tests {
         assert!(!ents_fresh(&root));
         assert!(!has_entitlement(&root, "proot-pro"));
         let ents = vec![
-            Entitlement { product_id: "proot-pro".into(), tier: "pro".into(), exp: 0 },
-            Entitlement { product_id: "mox-proot-plus".into(), tier: "plus".into(), exp: FUTURE_EXP },
+            Entitlement {
+                product_id: "proot-pro".into(),
+                tier: "pro".into(),
+                exp: 0,
+            },
+            Entitlement {
+                product_id: "mox-proot-plus".into(),
+                tier: "plus".into(),
+                exp: FUTURE_EXP,
+            },
         ];
         seed_legit(&root, &ents, SIG_TWO);
         assert!(ents_fresh(&root));
@@ -887,7 +937,11 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         seed_legit(
             &root,
-            &[Entitlement { product_id: "proot-pro".into(), tier: "pro".into(), exp: PAST_EXP }],
+            &[Entitlement {
+                product_id: "proot-pro".into(),
+                tier: "pro".into(),
+                exp: PAST_EXP,
+            }],
             SIG_PAST,
         );
         assert!(!has_entitlement(&root, "proot-pro"));
@@ -899,7 +953,15 @@ mod tests {
         // 防跨设备拷贝：本机设备身份与缓存 device_token 不一致时，整份授权失效。
         let root = tmp("entsdev");
         std::fs::create_dir_all(&root).unwrap();
-        seed_legit(&root, &[Entitlement { product_id: "proot-pro".into(), tier: "pro".into(), exp: 0 }], SIG_SINGLE);
+        seed_legit(
+            &root,
+            &[Entitlement {
+                product_id: "proot-pro".into(),
+                tier: "pro".into(),
+                exp: 0,
+            }],
+            SIG_SINGLE,
+        );
         assert!(has_entitlement(&root, "proot-pro"), "本机缓存应放行");
 
         // 攻击者把别人机器的 entitlements.toml 拷过来（device_token=bbb）
@@ -925,7 +987,10 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(!has_entitlement(&root, "proot-pro"), "省略 sig/device_token 的伪造必须拒绝");
+        assert!(
+            !has_entitlement(&root, "proot-pro"),
+            "省略 sig/device_token 的伪造必须拒绝"
+        );
 
         // 变体 A：本机有 device.toml，但缓存仍省略两个字段
         seed_legit(&root, &[], SIG_EMPTY); // 先建合法设备身份（空授权）
@@ -937,7 +1002,10 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(!has_entitlement(&root, "proot-pro"), "有设备身份但缓存无 sig 也必须拒绝");
+        assert!(
+            !has_entitlement(&root, "proot-pro"),
+            "有设备身份但缓存无 sig 也必须拒绝"
+        );
 
         // 变体 B：有 device_token、无 sig
         std::fs::write(
@@ -959,7 +1027,10 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(!has_entitlement(&root, "proot-pro"), "缺 device_token 必须拒绝");
+        assert!(
+            !has_entitlement(&root, "proot-pro"),
+            "缺 device_token 必须拒绝"
+        );
 
         // 变体 D：无 device.toml（攻击者删掉设备身份文件）
         let root2 = tmp("entsnodev");
@@ -972,7 +1043,10 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(!has_entitlement(&root2, "proot-pro"), "无设备身份文件必须拒绝");
+        assert!(
+            !has_entitlement(&root2, "proot-pro"),
+            "无设备身份文件必须拒绝"
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&root2);
     }
@@ -982,7 +1056,15 @@ mod tests {
         // 签名有效 → 完全信任服务端声明：缓存陈旧（超 TTL）也离线放行。
         let root = tmp("entssig");
         std::fs::create_dir_all(&root).unwrap();
-        seed_legit(&root, &[Entitlement { product_id: "proot-pro".into(), tier: "pro".into(), exp: 0 }], SIG_SINGLE);
+        seed_legit(
+            &root,
+            &[Entitlement {
+                product_id: "proot-pro".into(),
+                tier: "pro".into(),
+                exp: 0,
+            }],
+            SIG_SINGLE,
+        );
         let p = ents_file_path(&root);
         let mut s = std::fs::read_to_string(&p).unwrap();
         let old = load_ents(&root).unwrap().fetched_at;
@@ -992,7 +1074,10 @@ mod tests {
         );
         std::fs::write(&p, s).unwrap();
         assert!(!ents_fresh(&root), "缓存确实陈旧");
-        assert!(has_entitlement(&root, "proot-pro"), "带有效签名的陈旧缓存应离线放行");
+        assert!(
+            has_entitlement(&root, "proot-pro"),
+            "带有效签名的陈旧缓存应离线放行"
+        );
         assert!(!has_entitlement(&root, "no-such"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1028,8 +1113,16 @@ mod tests {
         assert!(verify_entitlement_signature(&ents, SIG_SINGLE));
         // 签名是对整个清单的：单条签名不能用于双条清单
         let two = vec![
-            Entitlement { product_id: "proot-pro".into(), tier: "pro".into(), exp: 0 },
-            Entitlement { product_id: "mox-proot-plus".into(), tier: "plus".into(), exp: FUTURE_EXP },
+            Entitlement {
+                product_id: "proot-pro".into(),
+                tier: "pro".into(),
+                exp: 0,
+            },
+            Entitlement {
+                product_id: "mox-proot-plus".into(),
+                tier: "plus".into(),
+                exp: FUTURE_EXP,
+            },
         ];
         assert!(!verify_entitlement_signature(&two, SIG_SINGLE));
         assert!(verify_entitlement_signature(&two, SIG_TWO));
@@ -1074,7 +1167,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(addr).unwrap();
-            s.write_all(b"GET /done?ok=1&state=WRONG HTTP/1.1\r\n\r\n").unwrap();
+            s.write_all(b"GET /done?ok=1&state=WRONG HTTP/1.1\r\n\r\n")
+                .unwrap();
             let mut buf = [0u8; 256];
             let _ = s.read(&mut buf);
         });

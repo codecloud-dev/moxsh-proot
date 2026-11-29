@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use crate::proot::fan;
-use crate::proot::redeem;
 use crate::proot::recipe::Recipe;
+use crate::proot::redeem;
 use crate::proot::ProotResult;
 
 /// 访问状态（UI / 诊断用；粉丝专属默认隐藏）。
@@ -50,7 +50,11 @@ pub fn status(root: &Path) -> AccessStatus {
             entitlements.push((e.product_id.clone(), e.tier.clone()));
         }
     }
-    AccessStatus { fan_enabled, fan_tier, entitlements }
+    AccessStatus {
+        fan_enabled,
+        fan_tier,
+        entitlements,
+    }
 }
 
 /// 管理后台统一刷新：授权重拉（服务端吊销后本次即失活）+ 粉丝状态重读。

@@ -37,10 +37,10 @@ use ratatui::{
 
 use crate::proot::backend;
 use crate::proot::delight::{self, ContentScene};
-use crate::proot::palette;
 use crate::proot::device_code::{self, DeviceCodeResp};
 use crate::proot::distro::{builtin_specs, DistroManager, DistroSpec, InstalledDistro};
 use crate::proot::links;
+use crate::proot::palette;
 use crate::proot::qrcode_term;
 use crate::proot::recipe::RecipeIndex;
 use crate::proot::settings::{self, Settings};
@@ -51,7 +51,11 @@ const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "�
 /// 后台安装任务通过 channel 回传的事件。
 enum InstallEvent {
     /// 进度更新（阶段说明 / 已完成 / 总量）。
-    Progress { stage: String, done: u64, total: u64 },
+    Progress {
+        stage: String,
+        done: u64,
+        total: u64,
+    },
     /// 安装结束（Ok / Err 文本）。
     Finished(Result<(), String>),
 }
@@ -162,9 +166,7 @@ struct App {
 impl App {
     fn new(root: &Path) -> Result<App, String> {
         let mgr = DistroManager::new(root);
-        let installed = mgr
-            .list_installed()
-            .map_err(|e| e.to_string())?;
+        let installed = mgr.list_installed().map_err(|e| e.to_string())?;
         let specs = builtin_specs();
         let user_links = links::load_user_links()
             .map(|t| t.names().map(|s| s.to_string()).collect::<Vec<_>>())
@@ -213,7 +215,9 @@ impl App {
     /// 直接重建 `rows` 而非只改渲染——这样 `distro_state` 的选中索引始终
     /// 对应真实行，Enter / r / b 拿到的都是正确的那一项。
     fn apply_search(&mut self) {
-        let Some(q) = self.search.clone() else { return; };
+        let Some(q) = self.search.clone() else {
+            return;
+        };
         if self.rows_backup.is_none() {
             self.rows_backup = Some(self.rows.clone());
         }
@@ -223,10 +227,13 @@ impl App {
             base
         } else {
             base.into_iter()
-                .filter(|r| r.id.to_lowercase().contains(&ql) || r.name.to_lowercase().contains(&ql))
+                .filter(|r| {
+                    r.id.to_lowercase().contains(&ql) || r.name.to_lowercase().contains(&ql)
+                })
                 .collect()
         };
-        self.distro_state.select(if self.rows.is_empty() { None } else { Some(0) });
+        self.distro_state
+            .select(if self.rows.is_empty() { None } else { Some(0) });
     }
 
     fn clear_search(&mut self) {
@@ -242,15 +249,27 @@ impl App {
 
     /// 命令面板选中项执行（复用既有方法，不重写业务逻辑）。
     fn run_command(&mut self, idx: usize) {
-        let Some((cmd, _)) = PALETTE_COMMANDS.get(idx) else { return; };
+        let Some((cmd, _)) = PALETTE_COMMANDS.get(idx) else {
+            return;
+        };
         match *cmd {
-            "list" => { self.refresh(); self.status = "列表已刷新".into(); }
+            "list" => {
+                self.refresh();
+                self.status = "列表已刷新".into();
+            }
             "install" => self.primary(),
             "remove" => self.confirm_remove = true,
             "backup" => self.backup(),
-            "account" => { self.tab = TAB_ACCOUNT; self.status = "已切到账号页".into(); }
+            "account" => {
+                self.tab = TAB_ACCOUNT;
+                self.status = "已切到账号页".into();
+            }
             "time" => self.status = delight::time_banner().replace('\n', " · "),
-            "egg" => self.status = delight::easter_egg("egg").unwrap_or("").replace('\n', " · "),
+            "egg" => {
+                self.status = delight::easter_egg("egg")
+                    .unwrap_or("")
+                    .replace('\n', " · ")
+            }
             "help" => self.show_help = true,
             _ => {}
         }
@@ -343,9 +362,7 @@ impl App {
     }
 
     fn selected_row(&self) -> Option<&DistroRow> {
-        self.distro_state
-            .selected()
-            .and_then(|i| self.rows.get(i))
+        self.distro_state.selected().and_then(|i| self.rows.get(i))
     }
 
     /// 主操作：已装→登录；可装→安装。
@@ -405,9 +422,8 @@ impl App {
                 self.login = Some(r);
             }
             Err(e) => {
-                self.status = format!(
-                    "申请设备码失败：{e}（检查网络，或设 MOX_ID_BASE 指向自托管后端）"
-                );
+                self.status =
+                    format!("申请设备码失败：{e}（检查网络，或设 MOX_ID_BASE 指向自托管后端）");
                 self.login = None;
             }
         }
@@ -506,7 +522,10 @@ impl App {
         if links::builtin_names().iter().any(|n| *n == name) {
             self.install(name);
         } else {
-            self.status = format!("自定义短链 `{}` 需经 distro 子系统安装（0.2.0 后续优化）。", name);
+            self.status = format!(
+                "自定义短链 `{}` 需经 distro 子系统安装（0.2.0 后续优化）。",
+                name
+            );
         }
     }
 
@@ -598,7 +617,9 @@ fn run_app(
         // Sparkline 数据源：每帧采样一次已完成量，保留最近 48 帧。
         if let Some(t) = &app.install {
             app.rates.push(t.done.min(t.total.max(1)));
-            if app.rates.len() > 48 { app.rates.remove(0); }
+            if app.rates.len() > 48 {
+                app.rates.remove(0);
+            }
         } else if !app.rates.is_empty() {
             app.rates.clear();
         }
@@ -624,7 +645,10 @@ fn run_app(
                 }
                 // 安装进行中：屏蔽重复触发键（其余导航/退出照常）。
                 if app.install.is_some()
-                    && matches!(key.code, KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('b'))
+                    && matches!(
+                        key.code,
+                        KeyCode::Enter | KeyCode::Char('r') | KeyCode::Char('b')
+                    )
                 {
                     continue;
                 }
@@ -632,28 +656,47 @@ fn run_app(
                 if let Some(sel) = app.palette {
                     match key.code {
                         KeyCode::Esc | KeyCode::Char('q') => app.palette = None,
-                        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => app.palette = None,
+                        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            app.palette = None
+                        }
                         KeyCode::Up => app.palette = Some(sel.saturating_sub(1)),
-                        KeyCode::Down => app.palette = Some((sel + 1).min(PALETTE_COMMANDS.len() - 1)),
-                        KeyCode::Enter => { app.palette = None; app.run_command(sel); }
+                        KeyCode::Down => {
+                            app.palette = Some((sel + 1).min(PALETTE_COMMANDS.len() - 1))
+                        }
+                        KeyCode::Enter => {
+                            app.palette = None;
+                            app.run_command(sel);
+                        }
                         KeyCode::Char(c) if c.is_ascii_digit() => {
                             let i = (c as usize) - ('0' as usize);
-                            if i < PALETTE_COMMANDS.len() { app.palette = None; app.run_command(i); }
+                            if i < PALETTE_COMMANDS.len() {
+                                app.palette = None;
+                                app.run_command(i);
+                            }
                         }
                         _ => {}
                     }
                     continue;
                 }
                 if app.show_help {
-                    if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')) {
+                    if matches!(
+                        key.code,
+                        KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')
+                    ) {
                         app.show_help = false;
                     }
                     continue;
                 }
                 if app.confirm_remove {
                     match key.code {
-                        KeyCode::Char('y') | KeyCode::Char('Y') => { app.confirm_remove = false; app.remove(); }
-                        _ => { app.confirm_remove = false; app.status = "已取消删除".into(); }
+                        KeyCode::Char('y') | KeyCode::Char('Y') => {
+                            app.confirm_remove = false;
+                            app.remove();
+                        }
+                        _ => {
+                            app.confirm_remove = false;
+                            app.status = "已取消删除".into();
+                        }
                     }
                     continue;
                 }
@@ -661,13 +704,33 @@ fn run_app(
                     let mut close = false;
                     let mut restore = false;
                     match key.code {
-                        KeyCode::Esc => { close = true; restore = true; }
+                        KeyCode::Esc => {
+                            close = true;
+                            restore = true;
+                        }
                         KeyCode::Enter => close = true,
-                        KeyCode::Backspace => { if let Some(q) = app.search.as_mut() { q.pop(); } app.apply_search(); }
-                        KeyCode::Char(c) => { if let Some(q) = app.search.as_mut() { q.push(c); } app.apply_search(); }
+                        KeyCode::Backspace => {
+                            if let Some(q) = app.search.as_mut() {
+                                q.pop();
+                            }
+                            app.apply_search();
+                        }
+                        KeyCode::Char(c) => {
+                            if let Some(q) = app.search.as_mut() {
+                                q.push(c);
+                            }
+                            app.apply_search();
+                        }
                         _ => {}
                     }
-                    if close { if restore { app.clear_search(); } else { app.search = None; app.status = "搜索已应用（按 / 重搜，Esc 无浮层时清除）".into(); } }
+                    if close {
+                        if restore {
+                            app.clear_search();
+                        } else {
+                            app.search = None;
+                            app.status = "搜索已应用（按 / 重搜，Esc 无浮层时清除）".into();
+                        }
+                    }
                     continue;
                 }
                 match key.code {
@@ -680,13 +743,17 @@ fn run_app(
                     KeyCode::Up => match app.tab {
                         TAB_DISTROS => select_prev(&mut app.distro_state, app.rows.len()),
                         TAB_LINKS => select_prev(&mut app.link_state, app.links.len()),
-                        TAB_RECIPES => select_prev(&mut app.recipe_state, app.recipes.recipes.len()),
+                        TAB_RECIPES => {
+                            select_prev(&mut app.recipe_state, app.recipes.recipes.len())
+                        }
                         _ => {}
                     },
                     KeyCode::Down => match app.tab {
                         TAB_DISTROS => select_next(&mut app.distro_state, app.rows.len()),
                         TAB_LINKS => select_next(&mut app.link_state, app.links.len()),
-                        TAB_RECIPES => select_next(&mut app.recipe_state, app.recipes.recipes.len()),
+                        TAB_RECIPES => {
+                            select_next(&mut app.recipe_state, app.recipes.recipes.len())
+                        }
                         _ => {}
                     },
                     KeyCode::Enter => app.primary(),
@@ -702,10 +769,19 @@ fn run_app(
                             app.poll_login();
                         }
                     }
-                    KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => app.palette = Some(0),
-                    KeyCode::Char('/') => { app.search = Some(String::new()); app.apply_search(); }
+                    KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        app.palette = Some(0)
+                    }
+                    KeyCode::Char('/') => {
+                        app.search = Some(String::new());
+                        app.apply_search();
+                    }
                     KeyCode::Char('?') => app.show_help = true,
-                    KeyCode::Esc => { if app.rows_backup.is_some() { app.clear_search(); } }
+                    KeyCode::Esc => {
+                        if app.rows_backup.is_some() {
+                            app.clear_search();
+                        }
+                    }
                     KeyCode::Char('b') => {
                         if app.tab == TAB_DISTROS {
                             app.backup();
@@ -741,7 +817,7 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3), // 标题 + Tabs
-            Constraint::Min(4),   // 主体
+            Constraint::Min(4),    // 主体
             Constraint::Length(2), // 状态栏
         ])
         .split(size);
@@ -753,11 +829,21 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
         ),
         Span::styled("TUI 控制台", Style::default().fg(Color::Cyan)),
     ]);
-    let tabs = Tabs::new(TAB_TITLES.iter().map(|t| Line::from(*t)).collect::<Vec<_>>())
-        .block(Block::default().borders(Borders::ALL).border_style(palette::style(palette::Slot::Info)).title(title))
-        .select(app.tab)
-        .highlight_style(palette::style(palette::Slot::Active).add_modifier(Modifier::BOLD))
-        .divider("|");
+    let tabs = Tabs::new(
+        TAB_TITLES
+            .iter()
+            .map(|t| Line::from(*t))
+            .collect::<Vec<_>>(),
+    )
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(palette::style(palette::Slot::Info))
+            .title(title),
+    )
+    .select(app.tab)
+    .highlight_style(palette::style(palette::Slot::Active).add_modifier(Modifier::BOLD))
+    .divider("|");
     f.render_widget(tabs, chunks[0]);
 
     match app.tab {
@@ -771,7 +857,9 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
     }
 
     let help = match app.tab {
-        TAB_DISTROS => "↑↓ 选择 · Enter 登录/安装 · / 搜索 · r 删除 · b 备份 · ? 帮助 · Ctrl+P 命令 · q 退出",
+        TAB_DISTROS => {
+            "↑↓ 选择 · Enter 登录/安装 · / 搜索 · r 删除 · b 备份 · ? 帮助 · Ctrl+P 命令 · q 退出"
+        }
         TAB_ACCOUNT => "l 申请设备码 · r 检查授权 · Enter 原生扫码 · ? 帮助 · Ctrl+P 命令 · q 退出",
         _ => "↑↓ 选择 · Enter 执行 · Tab 切换 · ? 帮助 · Ctrl+P 命令 · q 退出",
     };
@@ -787,10 +875,18 @@ fn ui(f: &mut ratatui::Frame, app: &App) {
     f.render_widget(status, chunks[2]);
 
     // 浮层自上而下叠加：删除确认 → 命令面板 → 帮助 → 搜索框 → 安装进度。
-    if app.confirm_remove { render_confirm(f, size, app); }
-    if let Some(sel) = app.palette { render_palette(f, size, sel); }
-    if app.show_help { render_help(f, size); }
-    if let Some(q) = &app.search { render_search(f, size, q); }
+    if app.confirm_remove {
+        render_confirm(f, size, app);
+    }
+    if let Some(sel) = app.palette {
+        render_palette(f, size, sel);
+    }
+    if app.show_help {
+        render_help(f, size);
+    }
+    if let Some(q) = &app.search {
+        render_search(f, size, q);
+    }
     if let Some(task) = &app.install {
         render_install_overlay(f, size, task, &app.rates);
     }
@@ -821,7 +917,9 @@ fn render_welcome(f: &mut ratatui::Frame, app: &App) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         phase.greeting(),
-        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
         format!("{} {}", phase.poem(), phase.poem_from()),
@@ -860,7 +958,9 @@ fn render_welcome(f: &mut ratatui::Frame, app: &App) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "  按任意键进入控制台   ·   q 退出",
-        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD),
     )));
 
     let p = Paragraph::new(Text::from(lines)).alignment(Alignment::Center);
@@ -948,11 +1048,17 @@ fn render_confirm(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let id = app.selected_row().map(|x| x.id.as_str()).unwrap_or("?");
     let body = vec![
         Line::from(""),
-        Line::from(Span::styled(format!("  ⚠ 确认删除 {} ？", id), Style::default().fg(Color::Yellow))),
+        Line::from(Span::styled(
+            format!("  ⚠ 确认删除 {} ？", id),
+            Style::default().fg(Color::Yellow),
+        )),
         Line::from(""),
         Line::from("  将删除该发行版的 rootfs 与完成标记，不可恢复。"),
         Line::from(""),
-        Line::from(Span::styled("  [y] 删除        [n / Esc] 取消", Style::default().fg(Color::Green))),
+        Line::from(Span::styled(
+            "  [y] 删除        [n / Esc] 取消",
+            Style::default().fg(Color::Green),
+        )),
     ];
     f.render_widget(
         Paragraph::new(body).block(
@@ -1000,7 +1106,10 @@ fn render_help(f: &mut ratatui::Frame, area: Rect) {
     let r = centered_rect(62, 16, area);
     f.render_widget(Clear, r);
     let body = vec![
-        Line::from(Span::styled("  键盘全可达（不依赖鼠标）", Style::default().fg(Color::Cyan))),
+        Line::from(Span::styled(
+            "  键盘全可达（不依赖鼠标）",
+            Style::default().fg(Color::Cyan),
+        )),
         Line::from(""),
         Line::from("  ↑↓ / Tab     选择、切换标签页"),
         Line::from("  Enter        安装未装 / 进入已装 / 执行"),
@@ -1010,8 +1119,14 @@ fn render_help(f: &mut ratatui::Frame, area: Rect) {
         Line::from("  r / b        发行版页：删除（二次确认）/ 备份"),
         Line::from("  ?            本帮助    ·    q / Esc  退出"),
         Line::from(""),
-        Line::from(Span::styled("  无障碍：颜色从不单独承载状态，✓ / ⚠ / ✗ 与文字同在。", Style::default().fg(Color::DarkGray))),
-        Line::from(Span::styled("  NO_COLOR=1 可关闭全部着色；管道/非 TTY 自动降级。", Style::default().fg(Color::DarkGray))),
+        Line::from(Span::styled(
+            "  无障碍：颜色从不单独承载状态，✓ / ⚠ / ✗ 与文字同在。",
+            Style::default().fg(Color::DarkGray),
+        )),
+        Line::from(Span::styled(
+            "  NO_COLOR=1 可关闭全部着色；管道/非 TTY 自动降级。",
+            Style::default().fg(Color::DarkGray),
+        )),
         Line::from(""),
         Line::from("  按 ? / Esc / q 关闭"),
     ];
@@ -1028,7 +1143,12 @@ fn render_help(f: &mut ratatui::Frame, area: Rect) {
 
 /// `/` 搜索输入框：贴在标题栏下方，实时过滤发行版。
 fn render_search(f: &mut ratatui::Frame, area: Rect, q: &str) {
-    let r = Rect { x: area.x + 2, y: area.y + 1, width: area.width.saturating_sub(4).min(52), height: 3 };
+    let r = Rect {
+        x: area.x + 2,
+        y: area.y + 1,
+        width: area.width.saturating_sub(4).min(52),
+        height: 3,
+    };
     f.render_widget(Clear, r);
     f.render_widget(
         Paragraph::new(format!("  / {}_", q)).block(
@@ -1045,7 +1165,10 @@ fn render_distros(f: &mut ratatui::Frame, area: Rect, app: &App) {
     if app.rows.is_empty() {
         let empty = Paragraph::new(vec![
             Line::from(""),
-            Line::from(Span::styled("  还没有匹配的发行版", Style::default().fg(Color::Yellow))),
+            Line::from(Span::styled(
+                "  还没有匹配的发行版",
+                Style::default().fg(Color::Yellow),
+            )),
             Line::from(""),
             Line::from("  按 / 搜索、Esc 清除过滤，或 Ctrl+P 打开命令面板。"),
             Line::from("  最小的是 alpine（约 4MB），几秒钟就能装好。"),
@@ -1077,8 +1200,8 @@ fn render_distros(f: &mut ratatui::Frame, area: Rect, app: &App) {
         .highlight_symbol(">> ");
     f.render_stateful_widget(list, area, &mut app.distro_state.clone());
     // 右侧滚动条：内容超过可视区时给出位置感（ScrollbarState 每帧按选中项重算）。
-    let mut sb = ScrollbarState::new(app.rows.len())
-        .position(app.distro_state.selected().unwrap_or(0));
+    let mut sb =
+        ScrollbarState::new(app.rows.len()).position(app.distro_state.selected().unwrap_or(0));
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(Some("↑"))
@@ -1095,14 +1218,23 @@ fn render_links(f: &mut ratatui::Frame, area: Rect, app: &App) {
         .map(|n| ListItem::new(Line::from(format!("mx:{}", n))))
         .collect();
     if items.is_empty() {
-        let p = Paragraph::new("无自定义短链；内置短链：mx:alpine / mx:ubuntu / mx:debian / mx:kali")
-            .block(Block::default().borders(Borders::ALL).title("短链（Enter 安装/启动）"))
-            .wrap(Wrap { trim: true });
+        let p =
+            Paragraph::new("无自定义短链；内置短链：mx:alpine / mx:ubuntu / mx:debian / mx:kali")
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title("短链（Enter 安装/启动）"),
+                )
+                .wrap(Wrap { trim: true });
         f.render_widget(p, area);
         return;
     }
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title("短链（Enter 安装/启动）"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("短链（Enter 安装/启动）"),
+        )
         .highlight_style(Style::default().fg(Color::Black).bg(Color::Yellow))
         .highlight_symbol(">> ");
     f.render_stateful_widget(list, area, &mut app.link_state.clone());
@@ -1115,7 +1247,10 @@ fn render_recipes(f: &mut ratatui::Frame, area: Rect, app: &App) {
         .iter()
         .map(|r| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{} ", r.name), Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!("{} ", r.name),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(r.description.clone()),
             ]))
         })
@@ -1177,21 +1312,26 @@ fn render_wizard(f: &mut ratatui::Frame, area: Rect, _app: &App) {
 fn render_account(f: &mut ratatui::Frame, area: Rect, app: &App) {
     let (state_label, state_color) = if app.account_bound {
         (
-            Span::styled("已绑定 ✓", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "已绑定 ✓",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Color::Green,
         )
     } else {
         (
-            Span::styled("未绑定", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "未绑定",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
             Color::Yellow,
         )
     };
-    let mut lines = vec![
-        Line::from(vec![
-            Span::raw("绑定状态："),
-            state_label,
-        ]),
-    ];
+    let mut lines = vec![Line::from(vec![Span::raw("绑定状态："), state_label])];
     if app.account_bound {
         lines.push(Line::from(format!("device_token：{}", app.account_mask)));
         lines.push(Line::from(""));
@@ -1203,21 +1343,30 @@ fn render_account(f: &mut ratatui::Frame, area: Rect, app: &App) {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             "按 l 申请设备码（真实请求后端）/ Enter 切原生终端扫码",
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         )));
         if let Some(c) = &app.login {
             lines.push(Line::from(format!("验证码：{}", c.user_code)));
             lines.push(Line::from(format!(
-                "有效期 {}s · 手机确认后按 r 检查授权", c.expires_in
+                "有效期 {}s · 手机确认后按 r 检查授权",
+                c.expires_in
             )));
             lines.push(Line::from(Span::styled(
                 "后端已签发一次性码，右侧是真二维码，可直接扫。",
                 Style::default().fg(Color::Green),
             )));
         } else {
-            lines.push(Line::from("  1. 按 l → 后端签发 user_code，右侧换成真二维码"));
-            lines.push(Line::from("  2. 手机扫码，用 GitHub / Gitee 登录并确认绑定"));
-            lines.push(Line::from("  3. 按 r 轮询 → 拿到 device_token 落盘即显示「已绑定」"));
+            lines.push(Line::from(
+                "  1. 按 l → 后端签发 user_code，右侧换成真二维码",
+            ));
+            lines.push(Line::from(
+                "  2. 手机扫码，用 GitHub / Gitee 登录并确认绑定",
+            ));
+            lines.push(Line::from(
+                "  3. 按 r 轮询 → 拿到 device_token 落盘即显示「已绑定」",
+            ));
         }
     }
 
@@ -1316,7 +1465,11 @@ mod tests {
         let _ = std::fs::create_dir_all(&tmp);
         let app = App::new(&tmp).expect("App::new 不应失败");
         // 至少应有 4 个预置发行版可供安装。
-        assert!(app.rows.len() >= 4, "预置发行版应 >= 4，实际 {}", app.rows.len());
+        assert!(
+            app.rows.len() >= 4,
+            "预置发行版应 >= 4，实际 {}",
+            app.rows.len()
+        );
         assert!(
             app.rows.iter().all(|r| !r.installed),
             "全新根不应有已装发行版"
@@ -1349,7 +1502,10 @@ mod tests {
         app.search = Some("alp".into());
         app.apply_search();
         assert!(!app.rows.is_empty(), "alp 应命中 alpine");
-        assert!(app.rows.iter().all(|r| r.id.contains("alp") || r.name.contains("alp")));
+        assert!(app
+            .rows
+            .iter()
+            .all(|r| r.id.contains("alp") || r.name.contains("alp")));
         app.clear_search();
         assert_eq!(app.rows.len(), full, "清除搜索应还原完整列表");
         assert!(app.rows_backup.is_none());
@@ -1362,14 +1518,17 @@ mod tests {
         let mut rates: Vec<u64> = Vec::new();
         for i in 0..200u64 {
             rates.push(i);
-            if rates.len() > 48 { rates.remove(0); }
+            if rates.len() > 48 {
+                rates.remove(0);
+            }
         }
         assert_eq!(rates.len(), 48);
     }
 
     #[test]
     fn app_starts_on_welcome_screen() {
-        let tmp = std::env::temp_dir().join(format!("mox_proot_tui_welcome_{}", std::process::id()));
+        let tmp =
+            std::env::temp_dir().join(format!("mox_proot_tui_welcome_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp);
         let app = App::new(&tmp).unwrap();
         assert!(app.welcome, "启动应停留在欢迎屏");

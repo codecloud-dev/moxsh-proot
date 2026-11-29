@@ -75,7 +75,10 @@ pub struct ElfInfo {
 impl ElfInfo {
     /// 非 ELF 的便捷构造（脚本/数据文件/读取失败）。
     fn not_elf() -> Self {
-        ElfInfo { is_elf: false, interp: None }
+        ElfInfo {
+            is_elf: false,
+            interp: None,
+        }
     }
 }
 
@@ -141,7 +144,10 @@ pub fn read_elf_info(path: &Path) -> ProotResult<ElfInfo> {
         1 => parse_phdrs32(&mut f, &ehdr)?,
         _ => return Ok(ElfInfo::not_elf()),
     };
-    Ok(ElfInfo { is_elf: true, interp })
+    Ok(ElfInfo {
+        is_elf: true,
+        interp,
+    })
 }
 
 /// 64 位 ELF：定位 phdr 表，找 `PT_INTERP`(3) 并读出字符串。
@@ -201,7 +207,11 @@ fn parse_phdrs32(f: &mut fs::File, ehdr: &[u8]) -> ProotResult<Option<String>> {
 }
 
 /// 从文件 `p_offset` 处读 `p_filesz` 字节的 interp 字符串（截到 NUL/上限）。
-fn read_interp_string(f: &mut fs::File, p_offset: u64, p_filesz: usize) -> ProotResult<Option<String>> {
+fn read_interp_string(
+    f: &mut fs::File,
+    p_offset: u64,
+    p_filesz: usize,
+) -> ProotResult<Option<String>> {
     use std::io::{Read, Seek, SeekFrom};
 
     if p_filesz == 0 || p_filesz > MAX_INTERP_LEN {
@@ -294,7 +304,11 @@ pub fn read_shebang(path: &Path) -> ProotResult<Option<Shebang>> {
 /// 符号链接保持不变，只有 interp 边推进它。
 ///
 /// 环路/病态链防御：深度上限 [`MAX_CHAIN_DEPTH`] + 已访宿主路径去重。
-pub fn resolve_exec_chain(guest_path: &str, initial_host: &Path, rules: &TranslateRules) -> ExecPlan {
+pub fn resolve_exec_chain(
+    guest_path: &str,
+    initial_host: &Path,
+    rules: &TranslateRules,
+) -> ExecPlan {
     // interp 链上的程序序列（loader 之后依次加载/执行的 guest 路径）。
     let mut prefix: Vec<String> = Vec::new();
     // shebang 尾随段：[arg?, script]——永远排在 prefix 末尾（内核布局）。
@@ -434,7 +448,7 @@ mod tests {
         v[..4].copy_from_slice(b"\x7fELF");
         v[4] = 2; // ELFCLASS64
         v[5] = 1; // ELFDATA2LSB
-        // e_phoff = 0x40
+                  // e_phoff = 0x40
         v[0x20..0x28].copy_from_slice(&0x40u64.to_le_bytes());
         v[0x36..0x38].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
         v[0x38..0x3a].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
@@ -574,11 +588,8 @@ mod tests {
     fn chain_rootfs() -> PathBuf {
         static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let base = std::env::temp_dir().join(format!(
-            "mox-proot-chain-{}-{}",
-            std::process::id(),
-            n
-        ));
+        let base =
+            std::env::temp_dir().join(format!("mox-proot-chain-{}-{}", std::process::id(), n));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("bin")).unwrap();
         fs::create_dir_all(base.join("lib")).unwrap();
@@ -593,7 +604,10 @@ mod tests {
         let rules = TranslateRules::new(&rf);
         let plan = resolve_exec_chain("/bin/prog", &rules.guest_to_host("/bin/prog"), &rules);
         match plan {
-            ExecPlan::Rewrite { exec_host, argv_prefix } => {
+            ExecPlan::Rewrite {
+                exec_host,
+                argv_prefix,
+            } => {
                 assert_eq!(exec_host, rf.join("lib/ldso").to_string_lossy());
                 assert_eq!(argv_prefix, vec!["/bin/prog".to_string()]);
             }
@@ -608,7 +622,10 @@ mod tests {
         fs::write(rf.join("bin/static"), synth_elf64(None)).unwrap();
         let rules = TranslateRules::new(&rf);
         let h = rules.guest_to_host("/bin/static");
-        assert_eq!(resolve_exec_chain("/bin/static", &h, &rules), ExecPlan::Direct);
+        assert_eq!(
+            resolve_exec_chain("/bin/static", &h, &rules),
+            ExecPlan::Direct
+        );
         fs::remove_dir_all(&rf).ok();
     }
 
@@ -661,7 +678,10 @@ mod tests {
         let rules = TranslateRules::new(&rf);
         let h = rules.guest_to_host("/bin/prog-link");
         match resolve_exec_chain("/bin/prog-link", &h, &rules) {
-            ExecPlan::Rewrite { exec_host, argv_prefix } => {
+            ExecPlan::Rewrite {
+                exec_host,
+                argv_prefix,
+            } => {
                 assert_eq!(exec_host, rf.join("lib/ldso").to_string_lossy());
                 assert_eq!(argv_prefix, vec!["/bin/prog-link".to_string()]);
             }
@@ -679,7 +699,10 @@ mod tests {
         let rules = TranslateRules::new(&rf);
         let h = rules.guest_to_host("/bin/a");
         let plan = resolve_exec_chain("/bin/a", &h, &rules);
-        assert!(matches!(plan, ExecPlan::Direct | ExecPlan::DirectResolved { .. }));
+        assert!(matches!(
+            plan,
+            ExecPlan::Direct | ExecPlan::DirectResolved { .. }
+        ));
         fs::remove_dir_all(&rf).ok();
     }
 
@@ -709,7 +732,10 @@ mod tests {
         let rules = TranslateRules::new(&rf);
         let plan = resolve_exec_chain("/bin/script", &rules.guest_to_host("/bin/script"), &rules);
         match plan {
-            ExecPlan::Rewrite { exec_host, argv_prefix } => {
+            ExecPlan::Rewrite {
+                exec_host,
+                argv_prefix,
+            } => {
                 assert_eq!(exec_host, rf.join("lib/ldso").to_string_lossy());
                 // [sh, script]（不含 loader 自身）——最终 argv 由调用方拼
                 // [exec_host, sh, script, ...原参数]，与内核 shebang 语义同构
@@ -730,7 +756,11 @@ mod tests {
         fs::write(rf.join("bin/pyscript"), b"#!/usr/bin/env python3\n").unwrap();
         fs::write(rf.join("usr/bin/env"), synth_elf64(Some("/lib/ldso"))).unwrap();
         let rules = TranslateRules::new(&rf);
-        let plan = resolve_exec_chain("/bin/pyscript", &rules.guest_to_host("/bin/pyscript"), &rules);
+        let plan = resolve_exec_chain(
+            "/bin/pyscript",
+            &rules.guest_to_host("/bin/pyscript"),
+            &rules,
+        );
         match plan {
             ExecPlan::Rewrite { argv_prefix, .. } => {
                 assert_eq!(
@@ -754,7 +784,10 @@ mod tests {
         let rules = TranslateRules::new(&rf);
         let h = rules.guest_to_host("/bin/orphan");
         // 链尾 loader 不存在 → Direct（内核给 ENOENT，不替内核猜）
-        assert_eq!(resolve_exec_chain("/bin/orphan", &h, &rules), ExecPlan::Direct);
+        assert_eq!(
+            resolve_exec_chain("/bin/orphan", &h, &rules),
+            ExecPlan::Direct
+        );
         fs::remove_dir_all(&rf).ok();
     }
 
@@ -764,7 +797,10 @@ mod tests {
         fs::write(rf.join("bin/data"), b"\x00\x01\x02not-elf").unwrap();
         let rules = TranslateRules::new(&rf);
         let h = rules.guest_to_host("/bin/data");
-        assert_eq!(resolve_exec_chain("/bin/data", &h, &rules), ExecPlan::Direct);
+        assert_eq!(
+            resolve_exec_chain("/bin/data", &h, &rules),
+            ExecPlan::Direct
+        );
         fs::remove_dir_all(&rf).ok();
     }
 

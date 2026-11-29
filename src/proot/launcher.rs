@@ -79,7 +79,8 @@ pub fn inject_shell_functions(rc_path: &Path, names: &[String]) -> ProotResult<b
     }
     let block = function_block(names);
     let existing = std::fs::read_to_string(rc_path).unwrap_or_default();
-    let merged = if let (Some(b), Some(e)) = (existing.find(BLOCK_BEGIN), existing.find(BLOCK_END)) {
+    let merged = if let (Some(b), Some(e)) = (existing.find(BLOCK_BEGIN), existing.find(BLOCK_END))
+    {
         if b < e {
             let mut s = String::with_capacity(existing.len() + block.len());
             s.push_str(&existing[..b]);
@@ -133,7 +134,11 @@ mod tests {
     use super::*;
 
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mox-proot-launcher-test-{}-{}", tag, std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "mox-proot-launcher-test-{}-{}",
+            tag,
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -171,11 +176,7 @@ mod tests {
         assert!(!inject_shell_functions(&rc, &["alpine".to_string()]).unwrap());
 
         // 容器增减后刷新：旧块被整块替换，不残留。
-        assert!(inject_shell_functions(
-            &rc,
-            &["alpine".to_string(), "kali".to_string()]
-        )
-        .unwrap());
+        assert!(inject_shell_functions(&rc, &["alpine".to_string(), "kali".to_string()]).unwrap());
         let after_refresh = std::fs::read_to_string(&rc).unwrap();
         assert_eq!(
             after_refresh.matches(BLOCK_BEGIN).count(),

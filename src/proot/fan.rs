@@ -72,8 +72,7 @@ fn redeem_api() -> String {
     }
     if let Some(rest) = env_val.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
-        let is_local =
-            host == "localhost" || host == "127.0.0.1" || host.starts_with("127.0.0.1:");
+        let is_local = host == "localhost" || host == "127.0.0.1" || host.starts_with("127.0.0.1:");
         if is_local {
             return env_val;
         }
@@ -175,9 +174,9 @@ pub fn is_fan(root: &Path) -> bool {
 fn valid_activation_code(code: &str) -> bool {
     let n = code.len();
     (8..=256).contains(&n)
-        && code.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-'
-        })
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
 /// 把令牌/缓存文件设为仅拥有者可读写（0o600），降低本地泄露风险。
@@ -202,7 +201,15 @@ pub fn verify_online(code: &str) -> ProotResult<(String, u64)> {
     // 极简 JSON：code 已校验 charset，剥掉引号防注入即可。
     let payload = format!("{{\"code\":\"{}\"}}", code.replace('"', ""));
     let out = Command::new("curl")
-        .args(["-sS", "--connect-timeout", "10", "--max-time", "20", "-X", "POST"])
+        .args([
+            "-sS",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "20",
+            "-X",
+            "POST",
+        ])
         .arg(&api)
         .args(["-H", "Content-Type: application/json", "--data", &payload])
         .arg("-w")
@@ -256,7 +263,13 @@ pub fn redeem(root: &Path, code: &str) -> ProotResult<String> {
 /// （page 已带 query 则用 `&` 续）。
 pub fn build_fan_url(page: &str, loopback: &str, state: &str) -> String {
     let sep = if page.contains('?') { '&' } else { '?' };
-    format!("{}{}redirect={}&state={}", page, sep, url_encode(loopback), url_encode(state))
+    format!(
+        "{}{}redirect={}&state={}",
+        page,
+        sep,
+        url_encode(loopback),
+        url_encode(state)
+    )
 }
 
 /// 极简 URL 百分号编码（只编码回环/state 用到的少量字符；激活码走 query 亦安全）。
@@ -332,8 +345,12 @@ pub fn await_code(listener: &TcpListener, expect_state: &str) -> ProotResult<Str
 
     match parse_callback(&req) {
         Some((code, state)) if state == expect_state => Ok(code),
-        Some(_) => Err(ProotError::InvalidArg("回环 state 不匹配，已取消".to_string())),
-        None => Err(ProotError::InvalidArg("回环请求里没有有效 code".to_string())),
+        Some(_) => Err(ProotError::InvalidArg(
+            "回环 state 不匹配，已取消".to_string(),
+        )),
+        None => Err(ProotError::InvalidArg(
+            "回环请求里没有有效 code".to_string(),
+        )),
     }
 }
 
@@ -378,12 +395,18 @@ pub fn open_browser(url: &str) -> Opened {
     if try_launch("termux-open-url", &[url]) {
         return Opened::Via("termux-open-url".into());
     }
-    if try_launch("am", &["start", "-a", "android.intent.action.VIEW", "-d", url]) {
+    if try_launch(
+        "am",
+        &["start", "-a", "android.intent.action.VIEW", "-d", url],
+    ) {
         return Opened::Via("am".into());
     }
     for am in ["/system/bin/am", "/system/xbin/am"] {
         if std::path::Path::new(am).exists()
-            && try_launch(am, &["start", "-a", "android.intent.action.VIEW", "-d", url])
+            && try_launch(
+                am,
+                &["start", "-a", "android.intent.action.VIEW", "-d", url],
+            )
         {
             return Opened::Via(am.into());
         }
@@ -399,7 +422,11 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mox-proot-fan2-test-{}-{}", tag, std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "mox-proot-fan2-test-{}-{}",
+            tag,
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -456,7 +483,15 @@ mod tests {
         let root = tmp("store");
         std::fs::create_dir_all(&root).unwrap();
         assert!(!is_fan(&root));
-        save_state(&root, &FanState { code: "c.s".into(), tier: "fan".into(), exp: 0 }).unwrap();
+        save_state(
+            &root,
+            &FanState {
+                code: "c.s".into(),
+                tier: "fan".into(),
+                exp: 0,
+            },
+        )
+        .unwrap();
         assert!(is_fan(&root));
         let st = load_state(&root).unwrap();
         assert_eq!(st.code, "c.s");
@@ -468,7 +503,11 @@ mod tests {
     fn load_state_ignores_expired_file() {
         let root = tmp("expfile");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(fan_file_path(&root), "[fan]\ncode=\"x\"\ntier=\"fan\"\nexp=1\n").unwrap();
+        std::fs::write(
+            fan_file_path(&root),
+            "[fan]\ncode=\"x\"\ntier=\"fan\"\nexp=1\n",
+        )
+        .unwrap();
         assert!(!is_fan(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -482,7 +521,10 @@ mod tests {
 
     #[test]
     fn fan_enabled_matches_env() {
-        assert_eq!(fan_enabled(), std::env::var(FAN_ENABLE_ENV).as_deref() == Ok("1"));
+        assert_eq!(
+            fan_enabled(),
+            std::env::var(FAN_ENABLE_ENV).as_deref() == Ok("1")
+        );
     }
 
     // ---- 回环：真实 localhost 收一次包，端到端验证 await_code ----
@@ -508,7 +550,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(addr).unwrap();
-            s.write_all(b"GET /done?code=X.S&state=WRONG HTTP/1.1\r\n\r\n").unwrap();
+            s.write_all(b"GET /done?code=X.S&state=WRONG HTTP/1.1\r\n\r\n")
+                .unwrap();
             let mut buf = [0u8; 256];
             let _ = s.read(&mut buf);
         });

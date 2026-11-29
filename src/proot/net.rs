@@ -137,7 +137,13 @@ pub fn probe_ipv6() -> bool {
 
 /// 探测 TCP 出网能力（connect 到 [`EGRESS_PROBE_ADDR`]，带超时）。
 pub fn probe_egress() -> bool {
-    let addr = SocketAddr::from((EGRESS_PROBE_ADDR.0.parse::<IpAddr>().unwrap_or(IpAddr::from([223, 5, 5, 5])), EGRESS_PROBE_ADDR.1));
+    let addr = SocketAddr::from((
+        EGRESS_PROBE_ADDR
+            .0
+            .parse::<IpAddr>()
+            .unwrap_or(IpAddr::from([223, 5, 5, 5])),
+        EGRESS_PROBE_ADDR.1,
+    ));
     TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok()
 }
 
@@ -271,7 +277,10 @@ pub fn parse_hosts_lines(host_hosts: &str) -> Vec<String> {
 /// 把宿主 hosts 条目合并进 rootfs `/etc/hosts`（去重，不动 rootfs 原有行）。
 ///
 /// 返回新增的条目数。rootfs 无 hosts 文件时直接写宿主条目。
-pub fn merge_hosts_into_rootfs(host_hosts: &str, rootfs_etc_hosts: &Path) -> std::io::Result<usize> {
+pub fn merge_hosts_into_rootfs(
+    host_hosts: &str,
+    rootfs_etc_hosts: &Path,
+) -> std::io::Result<usize> {
     let entries = parse_hosts_lines(host_hosts);
     if entries.is_empty() {
         return Ok(0);
@@ -343,17 +352,22 @@ pub fn network_report(profile: &NetworkProfile, hosts_added: usize, egress_ok: b
     out.push_str(&format!(
         "DNS：v4 [{}] v6 [{}]\n",
         v4.join(", "),
-        if v6.is_empty() { "-".to_string() } else { v6.join(", ") }
+        if v6.is_empty() {
+            "-".to_string()
+        } else {
+            v6.join(", ")
+        }
     ));
-    out.push_str(&format!(
-        "hosts：本次同步 {} 条宿主条目\n",
-        hosts_added
-    ));
+    out.push_str(&format!("hosts：本次同步 {} 条宿主条目\n", hosts_added));
     out.push_str(&format!(
         "出网探测（{}:{}）：{}\n",
         EGRESS_PROBE_ADDR.0,
         EGRESS_PROBE_ADDR.1,
-        if egress_ok { "通" } else { "不通（检查宿主网络/防火墙）" }
+        if egress_ok {
+            "通"
+        } else {
+            "不通（检查宿主网络/防火墙）"
+        }
     ));
     out
 }
@@ -382,8 +396,14 @@ mod tests {
     fn render_resolv_conf_v4_before_v6_and_options() {
         let p = NetworkProfile {
             dns: vec![
-                DnsServer { addr: "2400:3200::1".into(), is_v6: true },
-                DnsServer { addr: "223.5.5.5".into(), is_v6: false },
+                DnsServer {
+                    addr: "2400:3200::1".into(),
+                    is_v6: true,
+                },
+                DnsServer {
+                    addr: "223.5.5.5".into(),
+                    is_v6: false,
+                },
             ],
             search: vec!["corp.local".into()],
             hosts_extra: vec![],
@@ -441,18 +461,19 @@ mod tests {
             &hosts_path,
         )
         .unwrap();
-        assert_eq!(added, 1, "只应新增 10.0.0.5（localhost 已存在，垃圾行被过滤）");
+        assert_eq!(
+            added, 1,
+            "只应新增 10.0.0.5（localhost 已存在，垃圾行被过滤）"
+        );
 
         let content = std::fs::read_to_string(&hosts_path).unwrap();
         assert!(content.contains("10.0.0.5 dev.internal"));
         assert!(!content.contains("not-a-line"));
 
         // 幂等：再合并同一来源不新增
-        let again = merge_hosts_into_rootfs(
-            "127.0.0.1 localhost\n10.0.0.5 dev.internal\n",
-            &hosts_path,
-        )
-        .unwrap();
+        let again =
+            merge_hosts_into_rootfs("127.0.0.1 localhost\n10.0.0.5 dev.internal\n", &hosts_path)
+                .unwrap();
         assert_eq!(again, 0);
 
         let _ = std::fs::remove_dir_all(&dir);

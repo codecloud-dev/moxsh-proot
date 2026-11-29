@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::launcher::default_bin_dir;
-use super::{DEFAULT_CONTAINER_PATH, ProotConfig, ProotResult};
+use super::{ProotConfig, ProotResult, DEFAULT_CONTAINER_PATH};
 
 /// 容器内固定命令名（控制台入口，**不开放自定义**）。
 pub const CONSOLE_CMD: &str = "mox";
@@ -165,9 +165,9 @@ pub fn bind_console(cfg: &mut ProotConfig, root: &Path, bin_dir: &Path) {
         .push((GUEST_ROOT_MOUNT.to_string(), root.display().to_string()));
 
     // env 注入（后写覆盖先写 = 控制台语义优先；用户 -e 的 PATH 除外）。
-    cfg.env.push(("MOX_ROOT".to_string(), GUEST_ROOT_MOUNT.to_string()));
     cfg.env
-        .push((CONTAINER_MARK.to_string(), "1".to_string()));
+        .push(("MOX_ROOT".to_string(), GUEST_ROOT_MOUNT.to_string()));
+    cfg.env.push((CONTAINER_MARK.to_string(), "1".to_string()));
     // PATH 前置 /mox-proot-host：有则前置，无则垫一份含挂载点的默认 PATH。
     if let Some(slot) = cfg.env.iter_mut().find(|(k, _)| k == "PATH") {
         if !slot.1.contains(GUEST_HOST_MOUNT) {
@@ -194,7 +194,11 @@ mod tests {
     use super::*;
 
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mox-proot-console-test-{}-{}", tag, std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "mox-proot-console-test-{}-{}",
+            tag,
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -288,7 +292,10 @@ mod tests {
         cfg2.env.push(("PATH".to_string(), "/bin".to_string()));
         bind_console(&mut cfg2, &root, &bin);
         assert_eq!(
-            cfg2.env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()),
+            cfg2.env
+                .iter()
+                .find(|(k, _)| k == "PATH")
+                .map(|(_, v)| v.as_str()),
             Some("/mox-proot-host:/bin")
         );
 

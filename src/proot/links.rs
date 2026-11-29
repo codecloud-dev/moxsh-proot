@@ -132,10 +132,7 @@ pub fn parse_links_toml(text: &str) -> LinkTable {
             continue; // 复用 id 白名单：防路径注入（短链名会进路径/命令）
         }
         let value = v.trim();
-        let urls = if let Some(inner) = value
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-        {
+        let urls = if let Some(inner) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             // 单行数组：按逗号切，逐元素去引号。
             inner
                 .split(',')
@@ -196,7 +193,9 @@ pub fn resolve(spec: &str, user: &LinkTable) -> ProotResult<ResolvedLink> {
         ProotError::InvalidArg(format!("不是短链形式（期望 mx:<名字>）: {}", spec))
     })?;
     if name.is_empty() {
-        return Err(ProotError::InvalidArg("短链名为空（mx: 后要跟名字）".into()));
+        return Err(ProotError::InvalidArg(
+            "短链名为空（mx: 后要跟名字）".into(),
+        ));
     }
     // 用户自定义优先还是内置优先？——内置优先：用户表里同名会 Shadow
     // 内置发行版，造成「mx:alpine 突然变成用户的私有 rootfs」的意外。
@@ -351,7 +350,11 @@ mod tests {
         let msg = e.to_string();
         assert!(msg.contains("mx:node"), "错误信息要带输入: {}", msg);
         assert!(msg.contains("mx:alpine"), "错误信息要列可用项: {}", msg);
-        assert!(msg.contains("links.toml"), "错误信息要指自定义路径: {}", msg);
+        assert!(
+            msg.contains("links.toml"),
+            "错误信息要指自定义路径: {}",
+            msg
+        );
 
         assert!(resolve("mx:", &user).is_err());
         assert!(resolve("alpine", &user).is_err());

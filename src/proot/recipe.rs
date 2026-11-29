@@ -82,12 +82,22 @@ impl RecipeIndex {
                     let val = unquote(v.trim()).to_string();
                     match key {
                         // 非法 id 直接作废（置空），push_valid 会据此丢弃整条。
-                        "id" => r.id = if DistroManager::valid_id(&val) { val } else { String::new() },
+                        "id" => {
+                            r.id = if DistroManager::valid_id(&val) {
+                                val
+                            } else {
+                                String::new()
+                            }
+                        }
                         "name" => r.name = val,
                         "description" => r.description = val,
                         // 非法脚本名作废（置空），read_script 会拒绝读取。
                         "script" => {
-                            r.script = if DistroManager::valid_id(&val) { val } else { String::new() }
+                            r.script = if DistroManager::valid_id(&val) {
+                                val
+                            } else {
+                                String::new()
+                            }
                         }
                         "tags" => {
                             r.tags = val
@@ -187,9 +197,8 @@ impl RecipeIndex {
         // 仅在门禁（requires 判定）通过后由本函数解码使用——杜绝直接
         // 直接执行脚本也不得绕过门禁。
         if !recipe.requires.is_empty() {
-            return crate::proot::recipe_paid::decode_paid(&recipe.id).ok_or_else(|| {
-                ProotError::RootfsMissing(format!("付费配方脚本 {}", recipe.id))
-            });
+            return crate::proot::recipe_paid::decode_paid(&recipe.id)
+                .ok_or_else(|| ProotError::RootfsMissing(format!("付费配方脚本 {}", recipe.id)));
         }
         // 【P0-2】脚本名二次白名单：即便有人绕过 parse 直接构造 Recipe，
         // 也阻止 `dir.join(script)` 借 `../` 逃出配方目录读任意文件。
@@ -208,15 +217,16 @@ impl RecipeIndex {
         }
         if let Ok(exe) = std::env::current_exe() {
             if let Some(bin) = exe.parent() {
-                let p = bin
-                    .join("../share/mox-proot/recipes")
-                    .join(&recipe.script);
+                let p = bin.join("../share/mox-proot/recipes").join(&recipe.script);
                 if p.is_file() {
                     return std::fs::read_to_string(&p).map_err(ProotError::Io);
                 }
             }
         }
-        Err(ProotError::RootfsMissing(format!("配方脚本 {}", recipe.script)))
+        Err(ProotError::RootfsMissing(format!(
+            "配方脚本 {}",
+            recipe.script
+        )))
     }
 
     /// 应用配方：把公共库 + 脚本落进目标容器的 /tmp，再在容器内执行。
@@ -401,21 +411,23 @@ script = "vnc.sh"
         // 付费脚本内嵌混淆，磁盘 pro-*.sh 是占位桩，
         // decode_paid 还原原文；直接 `sh` 磁盘文件无害。
         let s = crate::proot::recipe_paid::decode_paid("pro-gpu").expect("应有内嵌付费脚本");
-        assert!(s.contains("WebGPU") || s.contains("GPU"), "解码后应含原脚本内容");
+        assert!(
+            s.contains("WebGPU") || s.contains("GPU"),
+            "解码后应含原脚本内容"
+        );
         assert!(!s.contains("占位桩"), "不应是占位桩");
         // 磁盘占位桩确实只回显提示、不执行真实逻辑
-        let stub = std::fs::read_to_string(
-            std::env::current_dir().unwrap().join("recipes/pro-gpu.sh"),
-        )
-        .or_else(|_| {
-            std::fs::read_to_string(
-                std::env::current_exe()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join("../share/mox-proot/recipes/pro-gpu.sh"),
-            )
-        });
+        let stub =
+            std::fs::read_to_string(std::env::current_dir().unwrap().join("recipes/pro-gpu.sh"))
+                .or_else(|_| {
+                    std::fs::read_to_string(
+                        std::env::current_exe()
+                            .unwrap()
+                            .parent()
+                            .unwrap()
+                            .join("../share/mox-proot/recipes/pro-gpu.sh"),
+                    )
+                });
         if let Ok(stub) = stub {
             assert!(stub.contains("占位桩"), "磁盘 pro-*.sh 应为无害占位桩");
         }
@@ -456,7 +468,8 @@ script = "vnc.sh"
     fn load_overlays_embedded_gating_even_if_disk_strips_requires() {
         // 攻击者在自定义配方目录的 index.toml 里删掉
         // `requires = "proot-pro"`，load() 仍必须报告该付费配方处于门禁后。
-        let dir = std::env::temp_dir().join(format!("mox-proot-recipe-strip-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("mox-proot-recipe-strip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // 故意写一份"被删掉门禁行"的索引，但保留付费配方条目
@@ -531,7 +544,16 @@ script = "vnc.sh"
     fn parse_drops_ids_that_escape_paths() {
         // 注意 `-rf` 是**合法** id（valid_id 允许 `-` 开头），不能当非法样本；
         // 真正要挡的是路径分隔符 / shell 元字符 / 空格 / 以 . 开头。
-        for bad in ["../etc", "..", "a/b", "a\\b", "x y", "id`whoami`", "a;b", "a#b"] {
+        for bad in [
+            "../etc",
+            "..",
+            "a/b",
+            "a\\b",
+            "x y",
+            "id`whoami`",
+            "a;b",
+            "a#b",
+        ] {
             let text = format!(
                 "[[recipe]]\nid = \"{}\"\nname = \"x\"\nscript = \"x.sh\"\n",
                 bad
@@ -557,8 +579,11 @@ script = "vnc.sh"
         let dir = std::env::temp_dir().join("mox-proot-recipe-traversal");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.toml"),
-            "[[recipe]]\nid = \"evil\"\nname = \"x\"\nscript = \"../../etc/passwd\"\n").unwrap();
+        std::fs::write(
+            dir.join("index.toml"),
+            "[[recipe]]\nid = \"evil\"\nname = \"x\"\nscript = \"../../etc/passwd\"\n",
+        )
+        .unwrap();
         let idx = RecipeIndex::from_dir(&dir).unwrap();
         let r = idx.find("evil").expect("id 合法，配方本身应保留");
         assert!(r.script.is_empty(), "穿越型脚本名必须作废");

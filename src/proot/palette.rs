@@ -53,9 +53,15 @@ pub enum Depth {
 }
 
 pub fn depth() -> Depth {
-    if std::env::var("COLORTERM").map(|v| v.contains("truecolor") || v.contains("24bit")).unwrap_or(false) {
+    if std::env::var("COLORTERM")
+        .map(|v| v.contains("truecolor") || v.contains("24bit"))
+        .unwrap_or(false)
+    {
         Depth::TrueColor
-    } else if std::env::var("TERM").map(|v| v.contains("256color")).unwrap_or(false) {
+    } else if std::env::var("TERM")
+        .map(|v| v.contains("256color"))
+        .unwrap_or(false)
+    {
         Depth::C256
     } else {
         Depth::C16
@@ -146,6 +152,9 @@ mod tests {
 
     #[test]
     fn depth_is_one_of_three() {
-        assert!(matches!(depth(), Depth::TrueColor | Depth::C256 | Depth::C16));
+        assert!(matches!(
+            depth(),
+            Depth::TrueColor | Depth::C256 | Depth::C16
+        ));
     }
 }

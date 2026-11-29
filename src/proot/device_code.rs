@@ -81,7 +81,10 @@ fn set_readonly(_p: &std::path::Path) {}
 /// 读取已落盘的 device_token（已绑定返回 Some）。
 pub fn load_device_token() -> Option<String> {
     let p = token_path();
-    std::fs::read_to_string(&p).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    std::fs::read_to_string(&p)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 // ───────────────────────── 网络层（curl） ─────────────────────────
@@ -96,7 +99,13 @@ fn curl_post_json(url: &str, body: &str, claim: Option<&DeviceClaim>) -> Result<
     // 走 HTTP 400 + JSON body，`-f` 会把它们一律变成 curl 22，轮询永远「网络失败」。
     // 改用 -w 取状态码，4xx 的 body 交回解析层，只有 5xx 与传输层失败才报错。
     let mut args: Vec<&str> = vec![
-        "-sS", "-X", "POST", "-H", "content-type: application/json", "-w", "\n%{http_code}",
+        "-sS",
+        "-X",
+        "POST",
+        "-H",
+        "content-type: application/json",
+        "-w",
+        "\n%{http_code}",
     ];
     if let Some(c) = claim {
         header = format!("X-Mox-Device-Claim: {}", c.header_value());
@@ -121,7 +130,12 @@ fn curl_post_json(url: &str, body: &str, claim: Option<&DeviceClaim>) -> Result<
     let (body, code_s) = raw.rsplit_once('\n').unwrap_or((raw.as_str(), "000"));
     let code: u32 = code_s.trim().parse().unwrap_or(0);
     if code >= 500 || code == 0 {
-        return Err(format!("请求 {} 失败 (HTTP {})：{}", url, code, body.trim()));
+        return Err(format!(
+            "请求 {} 失败 (HTTP {})：{}",
+            url,
+            code,
+            body.trim()
+        ));
     }
     Ok(body.to_string())
 }
@@ -172,7 +186,13 @@ pub fn json_str(json: &str, key: &str) -> Option<String> {
             break;
         } else if c == '\\' {
             if let Some(n) = chars.next() {
-                val.push(if n == 'n' { '\n' } else if n == 't' { '\t' } else { n });
+                val.push(if n == 'n' {
+                    '\n'
+                } else if n == 't' {
+                    '\t'
+                } else {
+                    n
+                });
             }
         } else {
             val.push(c);
@@ -233,7 +253,10 @@ pub fn parse_token(json: &str) -> PollOutcome {
     }
     if let Some(tok) = json_str(json, "device_token") {
         let user_id = json_i64(json, "user_id");
-        return PollOutcome::Ready(TokenResp { device_token: tok, user_id });
+        return PollOutcome::Ready(TokenResp {
+            device_token: tok,
+            user_id,
+        });
     }
     PollOutcome::Error(format!("未知的设备码响应: {json}"))
 }
@@ -285,7 +308,10 @@ pub fn run_login_flow() -> i32 {
     let interval = std::time::Duration::from_secs(resp.interval.max(1));
     loop {
         if std::time::Instant::now() >= deadline {
-            eprintln!("✗ 等待超时（{}s），请重新运行 mox-proot login", resp.expires_in);
+            eprintln!(
+                "✗ 等待超时（{}s），请重新运行 mox-proot login",
+                resp.expires_in
+            );
             return 2;
         }
         std::thread::sleep(interval);
@@ -321,15 +347,23 @@ mod tests {
         let r = parse_device_code(j).unwrap();
         assert_eq!(r.device_code, "abc123");
         assert_eq!(r.user_code, "A7K2-9FQ1");
-        assert_eq!(r.verification_uri_complete, "https://x.dev/activate?code=A7K2-9FQ1");
+        assert_eq!(
+            r.verification_uri_complete,
+            "https://x.dev/activate?code=A7K2-9FQ1"
+        );
         assert_eq!(r.expires_in, 600);
         assert_eq!(r.interval, 5);
     }
 
     #[test]
     fn parse_token_pending_then_ready() {
-        assert!(matches!(parse_token(r#"{"error":"authorization_pending"}"#), PollOutcome::Pending));
-        let ready = parse_token(r#"{"access_token":"tok-1","token_type":"device","device_token":"tok-1","user_id":42,"expires_in":500}"#);
+        assert!(matches!(
+            parse_token(r#"{"error":"authorization_pending"}"#),
+            PollOutcome::Pending
+        ));
+        let ready = parse_token(
+            r#"{"access_token":"tok-1","token_type":"device","device_token":"tok-1","user_id":42,"expires_in":500}"#,
+        );
         match ready {
             PollOutcome::Ready(t) => {
                 assert_eq!(t.device_token, "tok-1");
@@ -337,8 +371,14 @@ mod tests {
             }
             _ => panic!("应为 Ready"),
         }
-        assert!(matches!(parse_token(r#"{"error":"expired_token"}"#), PollOutcome::Error(_)));
-        assert!(matches!(parse_token(r#"{"error":"invalid_grant"}"#), PollOutcome::Error(_)));
+        assert!(matches!(
+            parse_token(r#"{"error":"expired_token"}"#),
+            PollOutcome::Error(_)
+        ));
+        assert!(matches!(
+            parse_token(r#"{"error":"invalid_grant"}"#),
+            PollOutcome::Error(_)
+        ));
     }
 
     #[test]

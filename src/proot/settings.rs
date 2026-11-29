@@ -46,9 +46,7 @@ impl Settings {
     pub fn load(path: &Path) -> ProotResult<Settings> {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Settings::default())
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
             Err(e) => return Err(ProotError::Io(e)),
         };
         Ok(parse_config_toml(&text))
@@ -125,7 +123,10 @@ pub fn config_dir() -> PathBuf {
 /// 展开 `~`/`~/` 前缀为 `$HOME`（其余原样）。
 pub fn expand_tilde(p: &str) -> PathBuf {
     if p == "~" {
-        return default_root_dir().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+        return default_root_dir()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("/"));
     }
     if let Some(rest) = p.strip_prefix("~/") {
         let home = std::env::var_os("HOME").unwrap_or_default();
@@ -187,12 +188,8 @@ pub fn parse_config_toml(text: &str) -> Settings {
             Section::General if key == "root_dir" => s.root_dir = Some(val),
             Section::Enter if key == "default" => s.default_enter = Some(val),
             Section::Exit if key == "default" => s.default_exit = Some(val),
-            Section::Container(id) if key == "enter" => {
-                s.container_enter.push((id.clone(), val))
-            }
-            Section::Container(id) if key == "exit" => {
-                s.container_exit.push((id.clone(), val))
-            }
+            Section::Container(id) if key == "enter" => s.container_enter.push((id.clone(), val)),
+            Section::Container(id) if key == "exit" => s.container_exit.push((id.clone(), val)),
             // [login] binds = "/sdcard:/sdcard,/data/data/x:/rf"
             // 复用 CLI -b 的 host:guest 语义，解析成 (guest, host) 后交给
             // DistroManager::login_cmd_with_binds，TUI 登录时自动带上。
@@ -207,8 +204,7 @@ pub fn parse_config_toml(text: &str) -> Settings {
                         None => (spec, spec),
                     };
                     if !host.is_empty() && !guest.is_empty() {
-                        s.login_binds
-                            .push((guest.to_string(), host.to_string()));
+                        s.login_binds.push((guest.to_string(), host.to_string()));
                     }
                 }
             }
@@ -308,7 +304,10 @@ mod tests {
             "#,
         );
         assert_eq!(s.root_dir.as_deref(), Some("~/mox-proot-data"));
-        assert_eq!(s.default_enter.as_deref(), Some("read -p 确认？ && /bin/bash -l"));
+        assert_eq!(
+            s.default_enter.as_deref(),
+            Some("read -p 确认？ && /bin/bash -l")
+        );
         assert_eq!(s.default_exit.as_deref(), Some("echo 已退出容器"));
     }
 
@@ -357,7 +356,10 @@ mod tests {
     #[test]
     fn tilde_expansion() {
         let home = std::env::var_os("HOME").unwrap_or_default();
-        assert_eq!(expand_tilde("~/mox-proot"), Path::new(&home).join("mox-proot"));
+        assert_eq!(
+            expand_tilde("~/mox-proot"),
+            Path::new(&home).join("mox-proot")
+        );
         assert_eq!(expand_tilde("/abs/path"), PathBuf::from("/abs/path"));
         assert_eq!(expand_tilde("relative"), PathBuf::from("relative"));
     }
@@ -435,9 +437,8 @@ mod tests {
     /// 2026-11-11 审计回归：[login] binds 必须按 host:guest 解析成 (guest, host)。
     #[test]
     fn audit_login_binds_parsed_host_first() {
-        let s = parse_config_toml(
-            "[login]\nbinds = \"/sdcard:/sdcard, /data/data/x:/rf, /proc\"\n",
-        );
+        let s =
+            parse_config_toml("[login]\nbinds = \"/sdcard:/sdcard, /data/data/x:/rf, /proc\"\n");
         assert_eq!(
             s.login_binds(),
             vec![
@@ -454,5 +455,4 @@ mod tests {
             .login_binds()
             .is_empty());
     }
-
 }

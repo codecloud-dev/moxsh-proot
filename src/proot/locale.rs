@@ -70,7 +70,8 @@ pub fn load_container_env(rootfs: &Path) -> Vec<(String, String)> {
 /// 默认 env 文件内容：装完即用（C.UTF-8 保底不乱码）。
 /// 想要完整中文显示：容器内装 locales 包 → `locale-gen zh_CN.UTF-8`
 /// → 把 LANG 改成 `zh_CN.UTF-8`（文件即定制点，无需改引擎）。
-pub const DEFAULT_ENV_FILE: &str = "# mox-proot 容器环境（登录时由引擎自动注入，backup/restore 随包走）。
+pub const DEFAULT_ENV_FILE: &str =
+    "# mox-proot 容器环境（登录时由引擎自动注入，backup/restore 随包走）。
 # 每行 KEY=VALUE；本文件优先于引擎默认，低于命令行 -e。
 # 完整中文显示：容器内安装 locales 包后 locale-gen zh_CN.UTF-8，再把下行改成它。
 LANG=C.UTF-8

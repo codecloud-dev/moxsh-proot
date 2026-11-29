@@ -292,10 +292,16 @@ pub fn run_hooks(root: &Path, rootfs: &Path, id: &str, kind: HookKind) -> ProotR
         let mut cfg = ProotConfig::new(rootfs);
         cfg.fake_root = true;
         cfg.cwd = "/root".to_string();
-        cfg.bindings
-            .push((GUEST_HOOK_DIR.to_string(), host_hook_dir.display().to_string()));
+        cfg.bindings.push((
+            GUEST_HOOK_DIR.to_string(),
+            host_hook_dir.display().to_string(),
+        ));
         cfg.env = hook_env(id, kind);
-        let env_kv: Vec<String> = cfg.env.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
+        let env_kv: Vec<String> = cfg
+            .env
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect();
         let code = crate::proot::cli::run_config(&cfg, &command, &env_kv);
         report.ran.push(HookOutcome {
             script: script_name,
@@ -317,13 +323,25 @@ mod tests {
 
     #[test]
     fn hook_kind_parsing() {
-        assert_eq!(HookKind::from_stem("post-install"), Some(HookKind::PostInstall));
+        assert_eq!(
+            HookKind::from_stem("post-install"),
+            Some(HookKind::PostInstall)
+        );
         assert_eq!(HookKind::from_stem("pre-login"), Some(HookKind::PreLogin));
         // 数字排序前缀
-        assert_eq!(HookKind::from_stem("10-post-install"), Some(HookKind::PostInstall));
-        assert_eq!(HookKind::from_stem("20-pre-login"), Some(HookKind::PreLogin));
+        assert_eq!(
+            HookKind::from_stem("10-post-install"),
+            Some(HookKind::PostInstall)
+        );
+        assert_eq!(
+            HookKind::from_stem("20-pre-login"),
+            Some(HookKind::PreLogin)
+        );
         // 大小写不敏感
-        assert_eq!(HookKind::from_stem("Post-Install"), Some(HookKind::PostInstall));
+        assert_eq!(
+            HookKind::from_stem("Post-Install"),
+            Some(HookKind::PostInstall)
+        );
         // 无关文件
         assert_eq!(HookKind::from_stem("README"), None);
         assert_eq!(HookKind::from_stem("post-install-bak"), None);
@@ -351,7 +369,10 @@ mod tests {
         assert_eq!(probe_interpreters(&rootfs), vec![Runtime::Python]);
         // 再造 lua（/bin 非合并布局兜底）
         touch(&rootfs.join("bin/lua"));
-        assert_eq!(probe_interpreters(&rootfs), vec![Runtime::Python, Runtime::Lua]);
+        assert_eq!(
+            probe_interpreters(&rootfs),
+            vec![Runtime::Python, Runtime::Lua]
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 

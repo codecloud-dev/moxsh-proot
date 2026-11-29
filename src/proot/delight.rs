@@ -107,12 +107,7 @@ pub fn current_phase() -> TimePhase {
 /// ```
 pub fn time_banner() -> String {
     let p = current_phase();
-    format!(
-        "{}\n  {} {}",
-        p.greeting(),
-        p.poem(),
-        p.poem_from()
-    )
+    format!("{}\n  {} {}", p.greeting(), p.poem(), p.poem_from())
 }
 
 /// 隐藏彩蛋：给定「暗号」返回彩蛋文案；不匹配返回 `None`。
@@ -137,7 +132,9 @@ pub fn easter_egg(code: &str) -> Option<&'static str> {
 
 /// 环境变量彩蛋开关：`MOX_EGG=1` 时认为彩蛋被显式触发。
 pub fn egg_enabled_via_env() -> bool {
-    std::env::var_os("MOX_EGG").map(|v| v == "1" || v == "true").unwrap_or(false)
+    std::env::var_os("MOX_EGG")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false)
 }
 
 // ==================== 内容池扩展（诗词 / 俳句 / 场景分池）====================
@@ -226,9 +223,11 @@ fn quotes_enabled() -> bool {
 
 /// 用户自定义池：`MOX_QUOTES_FILE` 或 `~/.mox/quotes.txt`。
 fn user_pool() -> Option<Vec<String>> {
-    let path = std::env::var_os("MOX_QUOTES_FILE").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".mox").join("quotes.txt"))
-    })?;
+    let path = std::env::var_os("MOX_QUOTES_FILE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".mox").join("quotes.txt"))
+        })?;
     let text = std::fs::read_to_string(path).ok()?;
     let lines: Vec<String> = text
         .lines()
@@ -263,7 +262,9 @@ pub fn pick_line(scene: ContentScene) -> Option<String> {
     if rate == 0 {
         return None;
     }
-    let seed = day_seed().wrapping_add(scene as u64).wrapping_mul(2654435761);
+    let seed = day_seed()
+        .wrapping_add(scene as u64)
+        .wrapping_mul(2654435761);
     if seed % 100 >= rate {
         return None;
     }

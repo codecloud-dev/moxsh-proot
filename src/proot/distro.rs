@@ -255,13 +255,26 @@ pub fn curl_fetch(
     total: u64,
 ) -> std::io::Result<bool> {
     const COMMON: &[&str] = &[
-        "-fLsS", "--retry", "3", "--retry-delay", "2",
-        "--connect-timeout", "15", "--speed-time", "45", "--speed-limit", "1024",
+        "-fLsS",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--connect-timeout",
+        "15",
+        "--speed-time",
+        "45",
+        "--speed-limit",
+        "1024",
     ];
     let have_part = out.exists() && out.metadata().map(|m| m.len() > 0).unwrap_or(false);
     if have_part {
         let start = out.metadata().map(|m| m.len()).unwrap_or(0);
-        cb(&format!("从{}续传（已有 {:.1} MB）", label, start as f64 / 1048576.0), start.min(total), total);
+        cb(
+            &format!("从{}续传（已有 {:.1} MB）", label, start as f64 / 1048576.0),
+            start.min(total),
+            total,
+        );
         if run_curl(url, out, COMMON, true, cb, label, total)? {
             return Ok(true);
         }
@@ -373,7 +386,9 @@ impl DistroManager {
         !id.is_empty()
             && id.len() <= 64
             && !id.starts_with('.')
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     }
 
     /// 校验失败统一错误。
@@ -419,8 +434,17 @@ impl DistroManager {
             let initialized = self.ok_marker(&id).exists();
             // 半成品 rootfs（无完成标记）也列出，但标 initialized=false，
             // 上层据此提示「重装」而不是让用户以为能直接进容器。
-            if rootfs.is_dir() && (initialized || fs::read_dir(&rootfs).map(|mut e| e.next().is_some()).unwrap_or(false)) {
-                out.push(InstalledDistro { id, rootfs, initialized });
+            if rootfs.is_dir()
+                && (initialized
+                    || fs::read_dir(&rootfs)
+                        .map(|mut e| e.next().is_some())
+                        .unwrap_or(false))
+            {
+                out.push(InstalledDistro {
+                    id,
+                    rootfs,
+                    initialized,
+                });
             }
         }
         out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -447,7 +471,16 @@ impl DistroManager {
             // HEAD 探测，2s 连接超时 / 5s 总超时；任意 HTTP 响应即算可达
             // （不发 -f，避免 HEAD 不被支持的服务器误判不可达）。
             let reachable = std::process::Command::new("curl")
-                .args(["-sS", "-I", "--connect-timeout", "2", "--max-time", "5", "-o", "/dev/null"])
+                .args([
+                    "-sS",
+                    "-I",
+                    "--connect-timeout",
+                    "2",
+                    "--max-time",
+                    "5",
+                    "-o",
+                    "/dev/null",
+                ])
                 .arg(url)
                 .status()
                 .map(|s| s.success())
@@ -467,12 +500,12 @@ impl DistroManager {
         // 编译期架构 = 运行设备架构：Android 侧 Gradle 按 ABI 分构产出
         // （aarch64/x86_64 各自的 .so/二进制），CLI 二进制同理。
         // urls_for 返回 None 时明确报错——绝不静默装到另一架构的 rootfs。
-        let (official, mirror, _checksum) = spec
-            .urls_for(std::env::consts::ARCH)
-            .ok_or(ProotError::DistroUnsupportedArch {
-                id: spec.id.to_string(),
-                host_arch: std::env::consts::ARCH.to_string(),
-            })?;
+        let (official, mirror, _checksum) =
+            spec.urls_for(std::env::consts::ARCH)
+                .ok_or(ProotError::DistroUnsupportedArch {
+                    id: spec.id.to_string(),
+                    host_arch: std::env::consts::ARCH.to_string(),
+                })?;
         let fname = official.rsplit('/').next().unwrap_or("rootfs.tar");
         let out_path = self.cache_dir().join(fname);
         let total = (spec.size_mb as u64) * 1024 * 1024;
@@ -506,14 +539,22 @@ impl DistroManager {
         let mut last_err = String::new();
         for (label, url) in ordered {
             // 每个来源独立的 .part：跨源 -C - 会把不同内容拼成损坏归档。
-            let tag = if label == "国内镜像" { "cn" } else { "official" };
+            let tag = if label == "国内镜像" {
+                "cn"
+            } else {
+                "official"
+            };
             let part = self.cache_dir().join(format!("{}.{}.part", fname, tag));
             cb(&format!("从{}下载：{}", label, url), 0, total);
             let ok = curl_fetch(url, &part, cb, label, total).unwrap_or(false);
             if !ok {
                 // 关键：保留 .part，下次同一来源自动续传（用户可 curl -C - 补全）。
                 last_err = format!("{} 下载失败（{}）", label, url);
-                cb(&format!("{}中断：.part 已保留，下次自动续传", label), 0, total);
+                cb(
+                    &format!("{}中断：.part 已保留，下次自动续传", label),
+                    0,
+                    total,
+                );
                 continue;
             }
             // 下载完成 → 校验 → 原子落地
@@ -584,8 +625,10 @@ impl DistroManager {
         // 2) SHA-256 校验：优先用 spec 内置值；为空时尝试运行时拉取清单
         //    （fetch_expected_sha256：经系统 curl 拉 https 清单，强制 TLS）。
         //    两者皆空才告警跳过——不再静默跳过，留痕便于排障；若清单拉到则真正校验。
-        let expected: Option<String> =
-            spec.sha256.map(|s| s.to_string()).or_else(|| fetch_expected_sha256(spec));
+        let expected: Option<String> = spec
+            .sha256
+            .map(|s| s.to_string())
+            .or_else(|| fetch_expected_sha256(spec));
         if let Some(exp) = expected {
             cb("校验 SHA-256", 0, 1);
             if let Err(e) = verify_file_sha256(&tar_path, &exp) {
@@ -593,7 +636,11 @@ impl DistroManager {
                 return Err(e);
             }
         } else {
-            cb("警告：该发行版暂无可用校验值（内置为空且清单拉取不可用），跳过 SHA-256", 0, 1);
+            cb(
+                "警告：该发行版暂无可用校验值（内置为空且清单拉取不可用），跳过 SHA-256",
+                0,
+                1,
+            );
         }
 
         // 3) 解压
@@ -616,7 +663,8 @@ impl DistroManager {
         }
 
         // 4.5) post-install 钩子（Python/Lua，引擎内执行；无解释器则优雅跳过）
-        let report = script::run_hooks(&self.root, &rootfs, spec.id, script::HookKind::PostInstall)?;
+        let report =
+            script::run_hooks(&self.root, &rootfs, spec.id, script::HookKind::PostInstall)?;
         if !report.ran.is_empty() || !report.skipped.is_empty() {
             cb(&format!("钩子：{}", report.summary()), 0, 1);
         }
@@ -830,7 +878,11 @@ impl DistroManager {
         }
         // 归档顶层 `rootfs/`；兼容无顶层包裹的裸 rootfs 归档。
         let nested = staging.join("rootfs");
-        let src = if nested.is_dir() { nested } else { staging.clone() };
+        let src = if nested.is_dir() {
+            nested
+        } else {
+            staging.clone()
+        };
         let non_empty = fs::read_dir(&src)
             .map(|mut it| it.next().is_some())
             .unwrap_or(false);
@@ -982,7 +1034,14 @@ fn http_get(url: &str) -> Option<String> {
         return None; // 明文 http 清单可被中间人篡改，直接拒绝
     }
     let out = std::process::Command::new("curl")
-        .args(["-sSfL", "--connect-timeout", "15", "--max-time", "30", "--fail"])
+        .args([
+            "-sSfL",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "30",
+            "--fail",
+        ])
         .arg(url)
         .output()
         .ok()?;
@@ -1105,7 +1164,9 @@ fn append_rootfs_tree<W: Write>(
     rootfs: &Path,
 ) -> ProotResult<()> {
     // 当前目录自身（顶层即 "rootfs"）：follow=false 下只写一个 dir header。
-    builder.append_path_with_name(dir, arc).map_err(ProotError::Io)?;
+    builder
+        .append_path_with_name(dir, arc)
+        .map_err(ProotError::Io)?;
     let mut entries = fs::read_dir(dir)
         .map_err(ProotError::Io)?
         .collect::<Result<Vec<_>, _>>()
@@ -1151,7 +1212,10 @@ fn append_rootfs_tree<W: Write>(
 }
 
 pub fn extract_tar(archive: &Path, dest: &Path) -> ProotResult<()> {
-    let name = archive.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = archive
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let lower = name.to_lowercase();
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let f = fs::File::open(archive)?;
@@ -1198,11 +1262,13 @@ fn extract_tar_subprocess(archive: &Path, dest: &Path) -> ProotResult<()> {
     } else {
         Err(ProotError::ExtractFailed(format!(
             "tar 解压失败: {}",
-            archive.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()
+            archive
+                .file_name()
+                .map(|s| s.to_string_lossy())
+                .unwrap_or_default()
         )))
     }
 }
-
 
 /// 组件级路径推演：从 `base` 出发依次应用 `parent` 与 `rel` 的组件（处理 ..），
 /// 不触碰文件系统（解压前的纯推演）。
@@ -1237,9 +1303,12 @@ fn extract_tar_gz_checked(f: fs::File, dest: &Path) -> ProotResult<()> {
         if et.is_symlink() || et.is_hard_link() {
             let link_path = e.path().map_err(ProotError::Io)?.to_path_buf();
             let ok_path = !link_path.is_absolute()
-                && link_path
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+                && link_path.components().all(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                });
             if !ok_path {
                 continue; // 链接自身路径非法（绝对/含 ..）：跳过
             }
@@ -1257,7 +1326,8 @@ fn extract_tar_gz_checked(f: fs::File, dest: &Path) -> ProotResult<()> {
                 continue;
             }
         }
-        e.unpack_in(dest).map_err(|err| ProotError::ExtractFailed(format!("{}", err)))?;
+        e.unpack_in(dest)
+            .map_err(|err| ProotError::ExtractFailed(format!("{}", err)))?;
     }
     Ok(())
 }
@@ -1289,7 +1359,10 @@ mod tests {
         assert!(sanitize_dns_csv("1.1.1.1\noptions trust-ad").is_empty());
         assert!(sanitize_dns_csv("nameserver 1.2.3.4").is_empty());
         assert!(sanitize_dns_csv("1.1.1.1;rm -rf /").is_empty());
-        assert_eq!(sanitize_dns_csv("::1,fe80::1"), vec!["::1".to_string(), "fe80::1".to_string()]);
+        assert_eq!(
+            sanitize_dns_csv("::1,fe80::1"),
+            vec!["::1".to_string(), "fe80::1".to_string()]
+        );
         assert!(sanitize_dns_csv("").is_empty());
     }
 
@@ -1302,7 +1375,10 @@ mod tests {
         mgr.set_dns_servers_csv("bad\nvalue");
         assert_eq!(
             mgr.dns_servers,
-            DEFAULT_DNS_SERVERS.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+            DEFAULT_DNS_SERVERS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
         );
     }
 
@@ -1313,7 +1389,11 @@ mod tests {
         let ids: Vec<&str> = specs.iter().map(|s| s.id).collect();
         assert_eq!(ids, vec!["ubuntu", "debian", "kali", "alpine"]);
         for s in &specs {
-            assert!(s.arch_map.iter().any(|(h, _)| *h == "aarch64"), "{} 缺 arm64", s.id);
+            assert!(
+                s.arch_map.iter().any(|(h, _)| *h == "aarch64"),
+                "{} 缺 arm64",
+                s.id
+            );
             assert!(s.url_official.starts_with("https://"));
             assert!(s.url_cn_mirror.starts_with("https://"));
             assert!(s.size_mb > 0);
@@ -1338,12 +1418,7 @@ mod tests {
         for s in builtin_specs() {
             for (host_arch, _) in &s.arch_map {
                 let got = s.urls_for(host_arch);
-                assert!(
-                    got.is_some(),
-                    "{} 声明支持 {} 但无 URL",
-                    s.id,
-                    host_arch
-                );
+                assert!(got.is_some(), "{} 声明支持 {} 但无 URL", s.id, host_arch);
                 let (official, mirror, checksum) = got.unwrap();
                 assert!(official.starts_with("https://"), "{} {}", s.id, official);
                 assert!(mirror.starts_with("https://"));
@@ -1355,7 +1430,10 @@ mod tests {
         // kali：仅 aarch64。
         let kali = DistroManager::find_spec("kali").unwrap();
         assert_eq!(kali.arch_map.len(), 1);
-        assert!(kali.urls_for("x86_64").is_none(), "kali amd64 rootfs 不存在，不许声明");
+        assert!(
+            kali.urls_for("x86_64").is_none(),
+            "kali amd64 rootfs 不存在，不许声明"
+        );
         assert!(kali.urls_for("aarch64").is_some());
         // ubuntu：amd64 点版本与 arm64 不同（24.04.5 vs 24.04.2），各取各的。
         let ubuntu = DistroManager::find_spec("ubuntu").unwrap();
@@ -1426,7 +1504,8 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
     /// sha256 机制-2：文件名不匹配（含近似名）返回 None；非 64 位 hex 不算有效行。
     #[test]
     fn sha256sums_no_match_returns_none() {
-        let sums = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  rootfs.tar.xz\n";
+        let sums =
+            "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  rootfs.tar.xz\n";
         assert_eq!(parse_sha256sums(sums, "rootfs.tar.gz"), None);
         // 近似名不误匹配：old-rootfs.tar.xz ≠ rootfs.tar.xz。
         let tricky =
@@ -1449,7 +1528,12 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
         for spec in builtin_specs() {
             assert!(spec.checksum_url.starts_with("https://"), "{}", spec.id);
             if let Some((_, _, checksum)) = spec.urls_for(std::env::consts::ARCH) {
-                assert!(checksum.starts_with("https://"), "{} -> {}", spec.id, checksum);
+                assert!(
+                    checksum.starts_with("https://"),
+                    "{} -> {}",
+                    spec.id,
+                    checksum
+                );
             }
         }
     }
@@ -1488,9 +1572,14 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
     /// 列出 tar.gz 内条目名（用系统 tar 读，避免与被测打包逻辑同源）。
     fn tar_entries(path: &Path) -> Vec<String> {
         let out = std::process::Command::new("tar")
-            .arg("-tzf").arg(path).output().unwrap();
+            .arg("-tzf")
+            .arg(path)
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout)
-            .lines().map(|s| s.to_string()).collect()
+            .lines()
+            .map(|s| s.to_string())
+            .collect()
     }
 
     /// P0-3：备份不展开 symlink、排除伪文件系统与逃逸链接。
@@ -1502,13 +1591,20 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
         DistroManager::new(&root).backup("ubuntu", &out).unwrap();
 
         let entries = tar_entries(&out);
-        assert!(entries.iter().any(|e| e == "rootfs/bin/busybox"), "实体文件应在归档");
         assert!(
-            entries.iter().any(|e| e.starts_with("rootfs/usr/bin/applet")),
+            entries.iter().any(|e| e == "rootfs/bin/busybox"),
+            "实体文件应在归档"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.starts_with("rootfs/usr/bin/applet")),
             "applet symlink 应作为链接条目存在"
         );
         assert!(
-            !entries.iter().any(|e| e.contains("dev/should-not-be-in-backup")),
+            !entries
+                .iter()
+                .any(|e| e.contains("dev/should-not-be-in-backup")),
             "顶层 /dev 伪文件系统不得进归档"
         );
         assert!(
@@ -1523,14 +1619,22 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
         // 往返：改掉原内容后 restore，验证布局与 applet 链接都还原。
         fs::write(rootfs.join("bin/busybox"), b"changed").unwrap();
         DistroManager::new(&root).restore("ubuntu", &out).unwrap();
-        assert_eq!(fs::read(rootfs.join("bin/busybox")).unwrap(), vec![0x7f; 4096]);
+        assert_eq!(
+            fs::read(rootfs.join("bin/busybox")).unwrap(),
+            vec![0x7f; 4096]
+        );
         assert!(
             !rootfs.join("rootfs").exists(),
             "restore 不得产生 rootfs/rootfs 嵌套"
         );
         #[cfg(unix)]
-        assert!(fs::symlink_metadata(rootfs.join("usr/bin/applet0")).unwrap()
-            .file_type().is_symlink(), "applet 应还原为 symlink 而非实体副本");
+        assert!(
+            fs::symlink_metadata(rootfs.join("usr/bin/applet0"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "applet 应还原为 symlink 而非实体副本"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1564,10 +1668,17 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
         let staging = root.join("empty-stage");
         fs::create_dir_all(&staging).unwrap();
         let out = std::process::Command::new("tar")
-            .args(["-czf"]).arg(root.join("empty.tar.gz"))
-            .arg("-C").arg(&staging).arg(".").output().unwrap();
+            .args(["-czf"])
+            .arg(root.join("empty.tar.gz"))
+            .arg("-C")
+            .arg(&staging)
+            .arg(".")
+            .output()
+            .unwrap();
         assert!(out.status.success());
-        assert!(DistroManager::new(&root).restore("ubuntu", &root.join("empty.tar.gz")).is_err());
+        assert!(DistroManager::new(&root)
+            .restore("ubuntu", &root.join("empty.tar.gz"))
+            .is_err());
         assert_eq!(fs::read(rootfs.join("marker")).unwrap(), b"KEEP");
         let _ = fs::remove_dir_all(&root);
     }
@@ -1580,10 +1691,16 @@ deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  other-rootfs.t
         fs::create_dir_all(m.distro_rootfs("ubuntu")).unwrap();
         let extra = vec![("/sdcard".to_string(), "/data/data/x".to_string())];
         let cmd = m.login_cmd_with_binds("ubuntu", None, &extra).unwrap();
-        assert!(cmd.contains("--bind=/data/data/x:/sdcard"), "绑定未进入命令串: {}", cmd);
+        assert!(
+            cmd.contains("--bind=/data/data/x:/sdcard"),
+            "绑定未进入命令串: {}",
+            cmd
+        );
         let plain = m.login_cmd("ubuntu", None).unwrap();
-        assert!(!plain.contains("--bind=/data/data/x"), "旧入口不应凭空多出绑定");
+        assert!(
+            !plain.contains("--bind=/data/data/x"),
+            "旧入口不应凭空多出绑定"
+        );
         let _ = fs::remove_dir_all(&root);
     }
-
 }

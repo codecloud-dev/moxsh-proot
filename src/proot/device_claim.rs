@@ -63,9 +63,9 @@ fn arch() -> &'static str {
 }
 
 impl DeviceClaim {
-/// 字段顺序固定，服务端按同一顺序算哈希；任何多余字段都不得进入。
-pub fn canonical_json(&self) -> String {
-    format!(
+    /// 字段顺序固定，服务端按同一顺序算哈希；任何多余字段都不得进入。
+    pub fn canonical_json(&self) -> String {
+        format!(
         "{{\"device_id\":\"{}\",\"platform\":\"{}\",\"arch\":\"{}\",\"client\":\"{}\",\"client_version\":\"{}\"}}",
         esc(&self.device_id),
         esc(self.platform),
@@ -73,18 +73,21 @@ pub fn canonical_json(&self) -> String {
         esc(self.client),
         esc(self.client_version),
     )
-}
+    }
 
-/// 人眼可读摘要（终端提示 / 手机确认页展示用）。
-pub fn label(&self) -> String {
-    format!("{} · {} · {} {}", self.platform, self.arch, self.client, self.client_version)
-}
+    /// 人眼可读摘要（终端提示 / 手机确认页展示用）。
+    pub fn label(&self) -> String {
+        format!(
+            "{} · {} · {} {}",
+            self.platform, self.arch, self.client, self.client_version
+        )
+    }
 
-/// `X-Mox-Device-Claim` 头值：canonical JSON **原文**（不再 base64url）。
-/// 后端直接 JSON.parse 该头；同时兼容旧版 base64url，但新客户端一律发原文。
-pub fn header_value(&self) -> String {
-    self.canonical_json()
-}
+    /// `X-Mox-Device-Claim` 头值：canonical JSON **原文**（不再 base64url）。
+    /// 后端直接 JSON.parse 该头；同时兼容旧版 base64url，但新客户端一律发原文。
+    pub fn header_value(&self) -> String {
+        self.canonical_json()
+    }
 }
 
 fn esc(s: &str) -> String {
@@ -195,8 +198,13 @@ mod tests {
             j,
             r#"{"device_id":"0123456789abcdef0123456789abcdef","platform":"linux","arch":"x86_64","client":"mox-proot","client_version":"0.9.0"}"#
         );
-        for forbidden in ["host", "user", "mac", "imei", "serial", "ip", "path", "ua", "email"] {
-            assert!(!j.to_lowercase().contains(&format!("\"{forbidden}\"")), "泄漏字段 {forbidden}");
+        for forbidden in [
+            "host", "user", "mac", "imei", "serial", "ip", "path", "ua", "email",
+        ] {
+            assert!(
+                !j.to_lowercase().contains(&format!("\"{forbidden}\"")),
+                "泄漏字段 {forbidden}"
+            );
         }
     }
 
@@ -214,7 +222,11 @@ mod tests {
     #[test]
     fn device_id_is_local_random_hex_not_hardware() {
         let c = build().unwrap();
-        assert!(valid_device_id(&c.device_id), "device_id 必须是 32 位 hex：{}", c.device_id);
+        assert!(
+            valid_device_id(&c.device_id),
+            "device_id 必须是 32 位 hex：{}",
+            c.device_id
+        );
         // 两次构造拿到同一个值（持久化），但不是主机名/用户名
         assert_eq!(c.device_id, build().unwrap().device_id);
         assert!(!c.label().is_empty());

@@ -108,7 +108,7 @@ mox-proot is the infrastructure piece of the **MoX tool series**: the "PRoot dis
 | Product | Status | One-liner |
 | :---: | :---: | --- |
 | **mox-proot** | Released | This repo: from-scratch Rust PRoot container engine — the distro core of the Android liquid-glass terminal / Termux ecosystem, also standalone |
-| **mox-site** | Released | The series' official portal ([site](https://codecloud-dev.github.io/mox-site/)) |
+| **mox-site** | Released | The series' official portal ([site](https://mox-site.pages.dev/)) |
 
 ### 🗺️ Roadmap (0.2.0 in progress)
 

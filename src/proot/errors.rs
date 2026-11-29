@@ -80,6 +80,8 @@ pub const E_CHECKSUM: MoxErrorCode = MoxErrorCode::new("MOX_E030", 74, ErrorCate
 pub const E_EXTRACT: MoxErrorCode = MoxErrorCode::new("MOX_E031", 5, ErrorCategory::Runtime);
 pub const E_IO: MoxErrorCode = MoxErrorCode::new("MOX_E032", 5, ErrorCategory::Runtime);
 pub const E_PTRACE: MoxErrorCode = MoxErrorCode::new("MOX_E033", 1, ErrorCategory::Runtime);
+/// mmap 标志非法（MAP_SHARED 与 MAP_PRIVATE 同时给出，或两者皆无）。
+pub const E_MMAP: MoxErrorCode = MoxErrorCode::new("MOX_E034", 22, ErrorCategory::Runtime);
 
 /// 全部契约码，供 `--security-report` 与文档生成列举。顺序即 id 顺序。
 pub const ALL: &[MoxErrorCode] = &[
@@ -97,6 +99,7 @@ pub const ALL: &[MoxErrorCode] = &[
     E_EXTRACT,
     E_IO,
     E_PTRACE,
+    E_MMAP,
 ];
 
 /// 把引擎错误映射到契约码。单点映射，`to_code()` 的负数与之一一对应。

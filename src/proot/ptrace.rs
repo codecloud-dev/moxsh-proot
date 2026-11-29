@@ -339,6 +339,12 @@ pub mod sysnr {
     /// mmap(void *addr, size_t length, int prot, int flags, int fd, off_t off)
     /// —— scratch 注入专用（不在拦截表内：内核替身执行，不经翻译）。
     pub const MMAP: u64 = 222;
+    /// inotify 家族：add_watch 的路径参数须翻译，wd→guest 路径须登记，
+    /// 事件到达时才能把 host 路径回翻成 guest 路径（见 path_semantics）。
+    /// 内部号取 aarch64/asm-generic 通用表（unistd.h 已核实）。
+    pub const INOTIFY_INIT1: u64 = 26;
+    pub const INOTIFY_ADD_WATCH: u64 = 27;
+    pub const INOTIFY_RM_WATCH: u64 = 28;
 
     /// 内部号 → 可读名字（结构化 trace 用；未知号回退 `syscall(<n>)`）。
     /// 只覆盖路径类与常见拦截号，够审计统计使用，不追求全表。
@@ -373,6 +379,9 @@ pub mod sysnr {
             NAME_TO_HANDLE_AT => "name_to_handle_at",
             MOUNT => "mount",
             UMOUNT2 => "umount2",
+            INOTIFY_INIT1 => "inotify_init1",
+            INOTIFY_ADD_WATCH => "inotify_add_watch",
+            INOTIFY_RM_WATCH => "inotify_rm_watch",
             _ => return format!("syscall({})", inr),
         };
         s.to_string()
@@ -550,6 +559,9 @@ pub(crate) fn to_internal_nr(nr: u64) -> Option<u64> {
         120 => GETRESGID,         // getresgid
         122 => SETFSUID,          // setfsuid
         123 => SETFSGID,          // setfsgid
+        253 => INOTIFY_INIT1,     // inotify_init1（x86_64）
+        254 => INOTIFY_ADD_WATCH, // inotify_add_watch（x86_64）
+        255 => INOTIFY_RM_WATCH,  // inotify_rm_watch（x86_64）
         _ => return None,         // 未列入：本平台此号不拦（防跨架构编号误判）
     })
 }
@@ -625,6 +637,9 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
         GETRESGID => 120,
         SETFSUID => 122,
         SETFSGID => 123,
+        INOTIFY_INIT1 => 253,     // inotify_init1（x86_64）
+        INOTIFY_ADD_WATCH => 254, // inotify_add_watch（x86_64）
+        INOTIFY_RM_WATCH => 255,  // inotify_rm_watch（x86_64）
         other => other,
     }
 }
@@ -837,6 +852,16 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
             Some(PathArg {
                 slot: 1,
                 dirfd_slot: Some(0),
+            }),
+            None,
+        ),
+        // inotify_add_watch(fd, pathname, mask)：路径在槽 1（槽 0 是 inotify fd，
+        // 不可当路径），dirfd 无意义（None）。翻译后内核 watch 的是 host 路径，
+        // wd→guest 映射与事件回翻由 path_semantics::WatchTable 负责（A4）。
+        INOTIFY_ADD_WATCH => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None,
             }),
             None,
         ),
@@ -3534,6 +3559,26 @@ mod tests {
             })
         );
         assert_eq!(sysnr::STATX, 291);
+    }
+
+    /// A4 补齐：inotify_add_watch 的路径在槽 1（槽 0 是 inotify fd）。
+    /// 钉死槽位，防止误把 fd 当路径翻译。
+    #[test]
+    fn plan_inotify_add_watch_slot1() {
+        let p = syscall_plan_internal(sysnr::INOTIFY_ADD_WATCH);
+        assert_eq!(p.op, Op::RewriteOnEnter);
+        assert_eq!(
+            p.args[0],
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: None
+            })
+        );
+        assert_eq!(sysnr::INOTIFY_ADD_WATCH, 27);
+        assert_eq!(sysnr::name(sysnr::INOTIFY_ADD_WATCH), "inotify_add_watch");
+        // rm_watch/init1 无路径，直通。
+        assert_eq!(syscall_plan_internal(sysnr::INOTIFY_RM_WATCH).op, Op::PassThrough);
+        assert_eq!(syscall_plan_internal(sysnr::INOTIFY_INIT1).op, Op::PassThrough);
     }
 
     /// M4.1 补齐：openat2 与 openat 同构（路径槽 1 + dirfd 槽 0）。

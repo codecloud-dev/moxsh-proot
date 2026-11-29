@@ -18,6 +18,7 @@
 //! - [`distro`]：发行版管理（安装/删除/备份/恢复/登录命令）
 //! - [`net`]：网络栈（DNS 双栈/hosts 同步/IPv6 探测/边界报告，M7 重写）
 //! - [`path_semantics`]：路径语义补全（inotify watch 路径翻译/事件回翻、mmap/O_PATH 判定）
+//! - [`policy`]：平台策略判定（io_uring 禁用、跨进程访问拒绝、/dev 白名单、resolve flags、静态探测）
 //! - [`script`]：内嵌脚本运行时（Python/Lua 钩子：探测→发现→组装 guest 命令）
 //! - [`cli`]：`proot` / `proot-distro` 等价 CLI（脚本兼容层）
 //!
@@ -51,6 +52,8 @@ pub mod locale;
 pub mod net;
 /// 路径语义补全：inotify watch 路径翻译/事件回翻、mmap/O_PATH 可行性判定。
 pub mod path_semantics;
+/// 平台策略判定：io_uring 禁用、跨进程访问拒绝、/dev 白名单、resolve flags、静态探测。
+pub mod policy;
 /// 语义色板 / Design Tokens：CLI ANSI 与 TUI ratatui 共用一份色值定义。
 pub mod palette;
 /// 端口转发助手：探测容器服务端口 + 生成手机本地访问地址（PRoot 共享网络栈，

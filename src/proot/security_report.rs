@@ -110,6 +110,15 @@ pub fn build(probe: &ProbeResult, landlock_abi: i32) -> (Vec<Guarantee>, Vec<Gua
     };
     if g_dns.holds { yes.push(g_dns) } else { no.push(g_dns) }
 
+    // io_uring 禁用与跨进程 fd/内存访问的默认拒绝，判定逻辑已在 policy 模块
+    // 定义并单测，但运行时拦截需真实 tracee 端到端验证——如实放进 not_guaranteed，
+    // 不把「策略已定义」冒充「已拦截」。
+    no.push(Guarantee {
+        name: "syscall_policy_runtime",
+        holds: false,
+        basis: "io_uring 禁用 / pidfd_getfd / process_vm_* 默认拒绝：策略判定已定义，运行时拦截待真实 tracee 验证".into(),
+    });
+
     (yes, no)
 }
 
@@ -202,8 +211,10 @@ mod tests {
         let (yes, no) = build(&probe(), 12);
         for name in ["fd_scope", "ipc_scope", "namespace_denied"] {
             assert!(yes.iter().any(|g| g.name == name), "{} 应成立", name);
+            assert!(!no.iter().any(|g| g.name == name), "{} 不应在不保证列表", name);
         }
-        assert!(no.is_empty());
+        // 运行时 syscall 策略是独立维度，不随 Landlock ABI 变化，始终如实标注待验证。
+        assert!(no.iter().any(|g| g.name == "syscall_policy_runtime"));
     }
 
     #[test]

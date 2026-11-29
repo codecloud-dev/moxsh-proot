@@ -1,22 +1,22 @@
-# ── Rust 构建产物（不入库；Cargo.lock 保留以保证 CI 可复现）──────────
+# Rust 构建产物（不入库；Cargo.lock 保留以保证 CI 可复现）
 /target/
 
-# ── Go 构建产物 ────────────────────────────────────────────────
+# Go 构建产物
 go/dist/
 *.test
 
-# ── 本地安装演练残留（mox-proot-installer 试装目录）────────────────
+# 本地安装演练残留（mox-proot-installer 试装目录）
 /mox-proot-root/
 
-# ── OS / editor noise ─────────────────────────────────────────
+# OS / editor noise
 .DS_Store
 Thumbs.db
 *~
 
-# ── Agent / IDE internals ─────────────────────────────────────
+# Agent / IDE internals
 .codebuddy/
 
-# ── Python 校验（py_compile）产物 ──────────────────────────────
+# Python 校验（py_compile）产物
 __pycache__/
 *.pyc
 

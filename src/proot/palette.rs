@@ -29,7 +29,7 @@ pub enum Slot {
     Active,
 }
 
-// ── 16 色基准值（编译期常量，CLI 直接引用，零运行期开销）─────────────
+// 16 色基准值：编译期常量，CLI 直接引用，零运行期开销
 pub const ANSI_ACCENT: &str = "\x1b[1;35m";
 pub const ANSI_INFO: &str = "\x1b[36m";
 pub const ANSI_SUCCESS: &str = "\x1b[32m";

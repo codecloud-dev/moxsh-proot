@@ -935,7 +935,7 @@ impl DistroManager {
         self.login_cmd_with_binds(id, shell_override, &[])
     }
 
-    /// 【2026-11-11 审计修复】支持调用方透传 `-b/--bind` 追加绑定。
+    /// 支持调用方透传 `-b/--bind` 追加绑定。
     ///
     /// 旧实现只有 `login_cmd(id, shell)`，CLI / TUI 拿不到任何绑定入口，用户写
     /// `login <id> -b /sdcard:/sdcard` 里的绑定被静默丢弃（以为挂上了其实没有）。

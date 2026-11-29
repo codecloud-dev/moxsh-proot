@@ -23,7 +23,7 @@ use mox_proot::proot::links;
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let root = default_root();
-    // 【P1】`--version`/`-V`：纯文本路径，不触网/不触引擎（musl 静态构建
+    // `--version`/`-V`：纯文本路径，不触网/不触引擎（musl 静态构建
     // 也能安全返回），与 `-h/--help` 同一层级。
     if args.first().map(String::as_str).is_some_and(|a| matches!(a, "--version" | "-V")) {
         println!("{}", cli::version_line());
@@ -87,7 +87,7 @@ fn exec_login(root: &Path, args: &[String]) -> i32 {
         eprintln!("用法: mox-proot-distro {} <id|mx:名字> [-- 命令...]", sub);
         return 2;
     };
-    // 【P1】`--` 之前是引擎选项（-b/-w/-e/-v/-0），之后才是容器内命令。
+    // `--` 之前是引擎选项（-b/-w/-e/-v/-0），之后才是容器内命令。
     // 旧实现只取 `--` 之后，前面的选项被静默丢弃——用户以为 -b 挂载生效
     // 其实没有。现在解析成结构化覆盖并真正注入 ProotConfig。
     let rest = &args[2..];
@@ -170,7 +170,7 @@ fn exec_launch(root: &Path, args: &[String]) -> i32 {
         eprintln!("用法: mox-proot-distro launch <mx:名字|id> [-- 命令...]");
         return 2;
     };
-    // 【P1】`--` 之前若有引擎选项，明确报错而非静默丢弃（launch 通道
+    // `--` 之前若有引擎选项，明确报错而非静默丢弃（launch 通道
     // 自带"未装自动装"，不接受外部绑定覆盖）。`--` 之后才是容器内命令。
     let rest = &args[2..];
     let dash = rest.iter().position(|a| a == "--");

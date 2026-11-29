@@ -200,7 +200,7 @@ impl RecipeIndex {
             return crate::proot::recipe_paid::decode_paid(&recipe.id)
                 .ok_or_else(|| ProotError::RootfsMissing(format!("付费配方脚本 {}", recipe.id)));
         }
-        // 【P0-2】脚本名二次白名单：即便有人绕过 parse 直接构造 Recipe，
+        // 脚本名二次白名单：即便有人绕过 parse 直接构造 Recipe，
         // 也阻止 `dir.join(script)` 借 `../` 逃出配方目录读任意文件。
         // 付费配方走上面的内嵌解码分支，不依赖 script 字段。
         if !DistroManager::valid_id(&recipe.script) {

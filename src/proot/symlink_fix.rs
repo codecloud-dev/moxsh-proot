@@ -244,7 +244,7 @@ pub fn resolve_host_path(host: &Path, rules: &TranslateRules, follow_last: bool)
 
 /// 把「剩余组件」拼回基准路径。
 ///
-/// ⚠️ `PathBuf::push` / `Path::join` 传入**空路径**时会在末尾追加一个分隔符：
+/// `PathBuf::push` / `Path::join` 传入空路径时会在末尾追加一个分隔符：
 /// `PathBuf::from("/rootfs/tmp/mox").push(Path::new(""))` → `/rootfs/tmp/mox/`。
 /// 对 `open(O_CREAT)` 这类目标尚不存在的路径，内核收到带尾斜杠的名字会直接
 /// 返回 `EISDIR`（实测 busybox `echo x > /tmp/mox` 报 `Is a directory`），

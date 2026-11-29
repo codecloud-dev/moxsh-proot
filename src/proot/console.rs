@@ -48,7 +48,7 @@ pub const CONSOLE_SCRIPT: &str = r#"#!/bin/sh
 # 由引擎/安装器自动生成；删除本文件不影响宿主侧其他命令。
 unset LD_PRELOAD
 
-# ── 惊喜体验三件套（时间上下文感知 / 古诗 / 彩蛋，#450）──
+# 惊喜体验三件套：时间上下文、古诗、彩蛋
 # 零依赖 shell 自包含实现：即使 distro 二进制异常，控制台也能照常问候。
 __mox_phase() {
   h=$(date +%H 2>/dev/null | sed 's/^0//')

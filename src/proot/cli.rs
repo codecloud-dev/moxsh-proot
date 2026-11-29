@@ -53,7 +53,7 @@ pub fn route(command: &str, args: &[&str], mox_proot_root: &Path) -> String {
 pub fn run_native(args: &[String]) -> i32 {
     // `tui` 子命令（路线图 0.4.0，特性门控）：仅桌面 `--features tui` 构建提供，
     // 拉起 ratatui 控制台。原版 Termux 无此子命令（App 内自有原生 UI）。
-    // 【P1】与 mox-proot-distro 对齐：--version / -V 是纯文本路径，rc=0，
+    // 与 mox-proot-distro 对齐：--version / -V 是纯文本路径，rc=0，
     // 不触网、不进引擎。安装脚本收尾自检依赖此语义（不再用 `|| true` 吞退出码）。
     // 同时识别 -v / --version 等多种写法。
     // 被当成非法选项 rc=2。改为 -- 之前任意位置出现版本标志即返回版本；
@@ -270,7 +270,7 @@ const STALE_PROOT_ENV_KEYS: [&str; 3] = ["PROOT_LOADER", "PROOT_TMP_DIR", "PROOT
 /// 剔除注入子进程环境里的上游 PROOT_* 残留变量，返回
 /// `(过滤后环境, 被剔除的变量名)`。
 ///
-/// 【审计 B4】这些变量是上游 C 版 proot 的配置项，mox-proot 完全不用；
+/// 这些变量是上游 C 版 proot 的配置项，mox-proot 完全不用；
 /// 若用户环境里残留却被原样带进容器，会让人误以为「已配置」而产生行为
 /// 歧义。这里在启动时把它们从**注入 spawn 的环境列表**中移除并记日志。
 ///
@@ -301,13 +301,13 @@ fn strip_stale_proot_env(env: &[String]) -> (Vec<String>, Vec<String>) {
 /// "已有 [`ProotConfig`] 就直接执行"的场景（`mox-proot-distro login`）。
 /// 返回进程退出码（0 = 成功；非 0 = 引擎报错或目标命令退出码）。
 pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &[String]) -> i32 {
-    // 【P1 修复】诊断开关必须在 `Tracer::new` / `spawn` **之前**落地：
+    // 诊断开关必须在 `Tracer::new` / `spawn` **之前**落地：
     // 旧实现放在 spawn 之后，`Tracer::new` 里 `seccomp_active()` 读到的
     // `diag_enabled()` 还是 false，于是 `-v` 与 `MOX_SECCOMP=1` 叠加时
     // tracer 侧开了 seccomp、子进程侧也装了过滤器，但诊断日志走双停路径，
     // 状态机交错导致 SIGABRT。提前设置后 seccomp_active() 两侧一致地让位。
     crate::proot::ptrace::set_verbose(config.verbose);
-    // 【审计 A1/A2】诊断级别落地后再报告 seccomp 门控：非法值告警、诊断
+    // 诊断级别落地后再报告 seccomp 门控：非法值告警、诊断
     // 模式让位时明确提示（必须在 set_verbose 之后，diag_enabled 才读得到 -v）。
     // run_config 是所有启动入口（run_native / login / shell / script）的
     // 唯一汇聚点，在这里打一次即可，不进 fork 后的子进程。
@@ -323,7 +323,7 @@ pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &
         tracer.set_initial_guest_prog(p);
     }
     let cmd_refs: Vec<&str> = plan.argv.iter().map(String::as_str).collect();
-    // 【审计 B4】从注入子进程的环境列表里剔除上游 PROOT_* 残留变量并逐项
+    // 从注入子进程的环境列表里剔除上游 PROOT_* 残留变量并逐项
     // 记日志（详见 strip_stale_proot_env 文档）。所有启动入口都经此处，
     // 过滤对子进程真实生效。
     let (sanitized_env, dropped_keys) = strip_stale_proot_env(env);
@@ -643,7 +643,7 @@ fn parse_native_args_inner(
                 // 接受：绝对符号链接规范化由 symlink_fix 模块在落盘/运行时处理
                 // （proot-distro link2symlink 的升级解法），无需运行时 flag。
             }
-            // 【审计 B1】dsh-Go / proot-distro 的启动前缀会带 `--sysvipc` 与
+            // dsh-Go / proot-distro 的启动前缀会带 `--sysvipc` 与
             // `-L`，二者在 termux/proot 里都是**无参数**开关（extension 选项表
             // `.value=NULL`）：前者启用 System V IPC 拦截，后者修正符号链接
             // lstat 返回的大小。本引擎当前**未实现**这两种语义，这里显式
@@ -692,7 +692,7 @@ fn parse_native_args_inner(
     let Some(rf) = rootfs else {
         return Err("缺少 -r/--rootfs（或用 -R/-S 简写）".into());
     };
-    // 【审计 A4】启动前把 rootfs 规范化为绝对路径：相对路径（如
+    // 启动前把 rootfs 规范化为绝对路径：相对路径（如
     // `-r ./rootfs`）会在子进程 chdir / 后续路径翻译时按「当前工作目录」
     // 重新解析，落点漂移 → 初始 exec 找不到 guest shell → 子进程
     // `_exit(127)`（误导性的 "command not found"）。canonicalize 一次完成
@@ -977,14 +977,14 @@ fn primary_subcommand<'a>(args: &[&'a str]) -> &'a str {
         .unwrap_or("")
 }
 
-/// 【P1】子命令是否为未知命令（供二进制入口设置非 0 退出码）。
+/// 子命令是否为未知命令（供二进制入口设置非 0 退出码）。
 /// 空参数视为 `help`（合法），其余不在白名单的一律判未知。
 pub fn is_unknown_subcommand(args: &[&str]) -> bool {
     let sub = primary_subcommand(args);
     !sub.is_empty() && !KNOWN_SUBCOMMANDS.contains(&sub)
 }
 
-/// 【P1】`--version` / `-V` 的版本串（二进制入口与文本路由共用）。
+/// `--version` / `-V` 的版本串（二进制入口与文本路由共用）。
 /// 启动同目录下的独立 TUI 控制台二进制。
 /// 修正 tui 子命令在发布版的路径判定：`mox-proot-distro tui`
 /// 回「本构建未启用 tui feature」——子命令对所有人都是死的。现在统一 exec 外部资产。
@@ -1159,11 +1159,11 @@ pub fn proot_distro(args: &[&str], mox_proot_root: &Path) -> String {
         "launch" => "用法: mox-proot-distro launch mx:<名字> [-- 命令...]\n\
              （mx:alpine / mx:ubuntu / mx:debian / mx:kali；自定义见 ~/.config/mox-proot/links.toml）"
             .to_string(),
-        // 【P1】`--version`/`-V`：与 `mox-proot --help` 一样的纯文本路径，
+        // `--version`/`-V`：与 `mox-proot --help` 一样的纯文本路径，
         // 不触网、不触引擎，musl 静态构建也能安全返回。
         "--version" | "-V" => version_line(),
         "help" | "--help" | "-h" => HELP.to_string(),
-        // 【体验修复】用户直接敲 `mox-proot-distro` 回车时给最短上手路径，
+        // 用户直接敲 `mox-proot-distro` 回车时给最短上手路径，
         // 不再把空参数混进「未知子命令」分支，也不塞一整屏速查表。
         "" => quick_start(),
         other => {
@@ -2064,7 +2064,7 @@ fn cmd_login(mgr: &DistroManager, args: &[&str]) -> String {
     } else {
         (*spec).to_string()
     };
-    // 【2026-11-11 审计修复】`--` 之前的 -b/--bind 不再静默丢弃：
+    // `--` 之前的 -b/--bind 不再静默丢弃：
     // 解析成结构化绑定真正注入命令串；不支持的选项明确报错，绝不假装生效。
     let (binds, err) = parse_login_binds(&args[1..]);
     if let Some(e) = err {
@@ -2185,7 +2185,7 @@ fn cmd_backup(mgr: &DistroManager, args: &[&str]) -> String {
     };
     match mgr.backup(id, Path::new(out)) {
         Ok(()) => {
-            // 【体验修复】单独一行打印绝对路径与大小，用户不用再 find / du。
+            // 单独一行打印绝对路径与大小，用户不用再 find / du。
             let p = Path::new(out);
             let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
@@ -2232,7 +2232,7 @@ fn cmd_restore(mgr: &DistroManager, args: &[&str], _mox_proot_root: &Path) -> St
     };
     match mgr.restore(id, Path::new(tar)) {
         Ok(()) => {
-            // 【体验修复】恢复到「哪一天哪一个备份」要明确，避免多份归档时搞混。
+            // 恢复到「哪一天哪一个备份」要明确，避免多份归档时搞混。
             let when = std::fs::metadata(tar)
                 .and_then(|m| m.modified())
                 .ok()
@@ -2346,7 +2346,7 @@ fn fs_create_dir_all(p: &Path) -> ProotResult<()> {
 ///
 /// `login`/`shell`/`launch` 在 `--` 之前可追加的引擎选项。
 ///
-/// 【渗透复测 P1 修复】旧实现只取 `--` 之后的命令，`login <id> -b /sdcard:/sdcard`
+/// 旧实现只取 `--` 之后的命令，`login <id> -b /sdcard:/sdcard`
 /// 里的绑定被**静默丢弃**——用户以为挂载生效，实际没有，属于危险的认知错觉。
 /// 现在把这些选项解析成结构化覆盖，真正注入 `ProotConfig`；遇到不支持的
 /// 选项则明确报错（而非静默忽略）。
@@ -2443,7 +2443,7 @@ pub fn exec_into_with_opts(
     };
 
     let mut cfg = ProotConfig::with_distro_defaults(&rootfs);
-    // 【P1】`--` 之前的 -b/-w/-e/-v/-0 真正注入引擎配置（旧实现静默丢弃）。
+    // `--` 之前的 -b/-w/-e/-v/-0 真正注入引擎配置（旧实现静默丢弃）。
     // 绑定「后加优先」→ 放在控制台绑定之后，保证用户 -b 覆盖默认绑定。
     // 容器内控制台：bind 宿主 bin + MOX_ROOT，注入 mox 固定命令
     // （roadmap §3；MOX_PROOT_CONSOLE=0 可关）。
@@ -3067,7 +3067,7 @@ mod tests {
         std::fs::remove_dir_all(&rf).ok();
     }
 
-    /// 【审计 A4 回归】`-r` 相对路径启动前被 canonicalize 成绝对路径；
+    /// `-r` 相对路径启动前被 canonicalize 成绝对路径；
     /// 不存在的路径给出含原始输入的可读错误，不再落到子进程 _exit(127)。
     #[test]
     fn parse_native_args_canonicalizes_rootfs() {
@@ -3109,7 +3109,7 @@ mod tests {
         );
     }
 
-    /// 【审计 B1 回归】dsh-Go 启动前缀里的 `--sysvipc` / `-L` 应被接受
+    /// dsh-Go 启动前缀里的 `--sysvipc` / `-L` 应被接受
     /// （no-op，已接受未实现），不再撞「不支持的选项」兜底直接退出；
     /// 且作为无参数开关不得吞掉其后紧邻的 `--rootfs=...` 与命令。
     #[test]
@@ -3142,7 +3142,7 @@ mod tests {
         std::fs::remove_dir_all(&rf).ok();
     }
 
-    /// 【审计 B4 回归】注入环境里剔除上游 PROOT_* 残留变量，其余原样保留。
+    /// 注入环境里剔除上游 PROOT_* 残留变量，其余原样保留。
     #[test]
     fn strip_stale_proot_env_drops_upstream_vars() {
         let env: Vec<String> = [

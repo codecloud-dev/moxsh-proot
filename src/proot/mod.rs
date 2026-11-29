@@ -126,7 +126,7 @@ impl fmt::Display for ProotError {
             ProotError::RootfsMissing(p) => write!(f, "rootfs 不存在: {}", p),
             ProotError::DistroUnknown(id) => write!(f, "未知发行版: {}", id),
             ProotError::DistroAlreadyInstalled(id) => write!(f, "发行版已安装: {}", id),
-            // 【体验修复】用户直接 login 一个没装的发行版时，给出可直接复制的下一步命令，
+            // 用户直接 login 一个没装的发行版时，给出可直接复制的下一步命令，
             // 而不是只丢一句「发行版未安装」让人不知道该敲什么。
             ProotError::DistroNotInstalled(id) => write!(
                 f,

@@ -60,7 +60,7 @@ pub fn diag_enabled() -> bool {
 
 /// 纯判定：给定 `MOX_SECCOMP` 的取值，是否算「显式请求开启加速」。
 ///
-/// 【审计 A1】旧实现用 `var_os(...).is_some()`：只要变量存在就算开启，
+/// 旧实现用 `var_os(...).is_some()`：只要变量存在就算开启，
 /// 于是 `MOX_SECCOMP=0`（用户想关）也照样启用，关不掉。这里改为只认
 /// 精确值 `"1"`；`"0"`、空串、其它任意值、未设置一律不启用。
 /// 抽成纯函数便于单测逐个取值覆盖，且不触碰进程级 env（避免并行测试竞态）。
@@ -77,7 +77,7 @@ fn seccomp_requested() -> bool {
 
 /// seccomp 加速器是否真正启用。
 ///
-/// 【渗透复测 P1 修复】`-v`/`MOX_DBG` 诊断模式与 seccomp 加速器**语义互斥**：
+/// `-v`/`MOX_DBG` 诊断模式与 seccomp 加速器**语义互斥**：
 /// 诊断日志依赖 syscall enter/exit 双停，而 seccomp 把拦截面降为单停
 /// （`PTRACE_EVENT_SECCOMP` 入口停），叠加时事件分支与日志/状态机交错，
 /// 真机复测实测 `MOX_SECCOMP=1 mox-proot -v …` 直接 SIGABRT。seccomp 只是
@@ -97,9 +97,9 @@ pub fn seccomp_active() -> bool {
 /// 启动时报告 seccomp 门控状态（仅在主进程启动链路调用一次）。
 ///
 /// 覆盖两处「静默」问题：
-/// - 【审计 A1】`MOX_SECCOMP` 取值非法（既非 `"1"` 也非 `"0"`）时明确
+/// - `MOX_SECCOMP` 取值非法（既非 `"1"` 也非 `"0"`）时明确
 ///   告警，避免用户以为开关生效；
-/// - 【审计 A2】用户请求了加速（`=1`）却叠加诊断模式（`-v`/`MOX_DBG`），
+/// - 用户请求了加速（`=1`）却叠加诊断模式（`-v`/`MOX_DBG`），
 ///   旧实现静默关闭加速，且诊断走全量双停 + 日志，比默认还慢，用户
 ///   无从得知。这里打一行明确日志，说清「未启用加速 + 原因 + 如何恢复」。
 ///
@@ -111,7 +111,7 @@ pub fn report_seccomp_gate() {
         Ok(v) if v == "1" => {
             if diag_enabled() {
                 eprintln!(
-                    "mox-proot: 已设 MOX_SECCOMP=1，但诊断模式（-v / MOX_DBG）下 seccomp 加速自动让位，本次【未启用加速】；诊断走全量 syscall 双停并输出日志，性能低于默认。如需加速请去掉 -v / MOX_DBG。"
+                    "mox-proot: 已设 MOX_SECCOMP=1，但诊断模式（-v / MOX_DBG）下 seccomp 加速自动让位，本次未启用加速；诊断走全量 syscall 双停并输出日志，性能低于默认。如需加速请去掉 -v / MOX_DBG。"
                 );
             }
         }
@@ -1924,7 +1924,7 @@ impl Tracer {
         let Ok(host) = read_child_cstr(pid, addr) else {
             return false;
         };
-        // 【渗透复测 P1 修复】旧实现在 host_to_guest 反推失败时直接
+        // 旧实现在 host_to_guest 反推失败时直接
         // `return false`，缓冲里保留的**宿主绝对路径**（如
         // /data/data/com.termux/files/.../containers/ubuntu/rootfs/home）
         // 会被 guest 的 `pwd` / `getcwd` 原样读到，泄漏宿主目录结构。
@@ -2298,7 +2298,7 @@ impl Tracer {
                 } else {
                     argv[0].clone()
                 };
-                // 【修复】argv 为空时内核 execve 要求 argv[0] 非空：补上
+                // argv 为空时内核 execve 要求 argv[0] 非空：补上
                 // 选中的 shell 作为 argv[0]，否则某些 libc/shell 收到 NULL
                 // argv[0] 会异常退出。非空 cmd 时原样保留（argv[0] 语义不变）。
                 let fallback_arg0 = if argv.is_empty() {
@@ -4075,7 +4075,7 @@ mod tests {
         assert_eq!(t2.strip_host_rootfs_for_guest("/any/host/path"), "/");
     }
 
-    /// 【审计 A1 回归】加速开关只认精确值 "1"：其余取值/未设置一律不启用。
+    /// 加速开关只认精确值 "1"：其余取值/未设置一律不启用。
     /// 用纯函数覆盖各取值，不改进程级 env，避免与并行测试互相干扰。
     #[test]
     fn seccomp_only_explicit_one_enables() {

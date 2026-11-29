@@ -652,7 +652,7 @@ fn run_app(
                 {
                     continue;
                 }
-                // ── 浮层优先：命令面板 / 搜索 / 删除确认 / 帮助 依次接管按键 ──
+                // 浮层优先：命令面板、搜索、删除确认、帮助依次接管按键
                 if let Some(sel) = app.palette {
                     match key.code {
                         KeyCode::Esc | KeyCode::Char('q') => app.palette = None,
@@ -1412,7 +1412,7 @@ fn render_account(f: &mut ratatui::Frame, area: Rect, app: &App) {
     }
 }
 
-// ── 终端模式切换 ────────────────────────────────────────────────
+// 终端模式切换
 
 fn enter_altscreen(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
     let _ = terminal;

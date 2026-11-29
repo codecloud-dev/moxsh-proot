@@ -87,7 +87,7 @@ pub fn load_device_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-// ───────────────────────── 网络层（curl） ─────────────────────────
+// 网络层：curl 调用
 
 /// POST JSON；`claim` 非空时同时带 `X-Mox-Device-Claim` 头。
 ///
@@ -167,7 +167,7 @@ pub fn poll_token(base: &str, device_code: &str) -> Result<PollOutcome, String> 
     Ok(parse_token(&text))
 }
 
-// ───────────────────────── 解析层（纯函数，可单测） ─────────────────────────
+// 解析层：纯函数，可单测
 
 /// 从扁平 JSON 提取字符串字段 `"key":"value"`（处理转义引号）。
 pub fn json_str(json: &str, key: &str) -> Option<String> {

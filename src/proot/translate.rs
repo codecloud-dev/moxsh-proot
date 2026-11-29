@@ -347,6 +347,30 @@ impl TranslateRules {
         &self.rootfs
     }
 
+    /// 返回 guest 路径命中的绑定前缀（最长前缀、同长后绑定优先，与
+    /// [`Self::guest_to_host`] 同一判定）。未命中绑定返回 None——此时路径
+    /// 落 rootfs 兜底。供结构化 trace 记录「命中的 binding」，不参与翻译。
+    pub fn binding_hit(&self, path: &str) -> Option<String> {
+        if !path.starts_with('/') {
+            return None;
+        }
+        let norm = normalize(path);
+        if self.has_rootfs_prefix(&norm) {
+            return None;
+        }
+        let comps = split_comps(&norm);
+        let mut best_len = 0usize;
+        let mut best: Option<&Binding> = None;
+        for b in &self.bindings {
+            let gcomps = split_comps(&b.guest);
+            if strip_prefix_comps(&comps, &gcomps).is_some() && gcomps.len() >= best_len {
+                best_len = gcomps.len();
+                best = Some(b);
+            }
+        }
+        best.map(|b| b.guest.to_string_lossy().into_owned())
+    }
+
     /// 把绝对组件列表落到 rootfs 前缀下。
     fn under_rootfs(&self, comps: &[String]) -> PathBuf {
         let mut p = self.rootfs.clone();

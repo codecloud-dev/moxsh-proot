@@ -83,6 +83,52 @@ pub fn run_native(args: &[String]) -> i32 {
     if args.first().map(|s| s.as_str() == "login").unwrap_or(false) {
         return crate::proot::device_code::run_login_flow();
     }
+    // --probe：只跑网络探测（三路 + 24h 缓存），输出人话 + JSON。
+    // 与 --version 同属纯诊断路径，不触引擎、不启容器。
+    // --json 时 stdout 只输出 JSON，便于脚本 jq 解析。
+    if args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a.as_str() == "--probe")
+    {
+        let refresh = args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a.as_str() == "--refresh");
+        let json_only = args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a.as_str() == "--json");
+        let prefix = settings::default_root_dir();
+        let p = net::probe_network(&prefix, refresh, net::now_secs());
+        if json_only {
+            println!("{}", p.to_json());
+        } else {
+            print!("{}", net::probe_report(&p));
+        }
+        return 0;
+    }
+    // --security-report：安全能力契约报告（guaranteed/not_guaranteed/probes）。
+    // 默认人话；--json 时 stdout 只输出机读 JSON，供第三方复现结论。
+    if args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a.as_str() == "--security-report")
+    {
+        let json_only = args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a.as_str() == "--json");
+        let prefix = settings::default_root_dir();
+        let p = net::probe_network(&prefix, false, net::now_secs());
+        let abi = crate::proot::security_report::probe_landlock_abi();
+        if json_only {
+            println!("{}", crate::proot::security_report::render(&p, abi));
+        } else {
+            print!("{}", crate::proot::security_report::render_text(&p, abi));
+        }
+        return 0;
+    }
     // mx: 短链启动（0.2.0）：-r/-R/-S 的值是 mx: 形式时，本二进制直接从
     // 短链走「未装自动装 → 进容器」，无需用户先跑 distro install。
     if let Some(spec) = find_mx_rootfs_arg(args) {
@@ -296,17 +342,25 @@ pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &
     ) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("mox-proot: 启动失败: {}", e);
+            eprintln!("mox-proot: 启动失败 [{}]: {}", crate::proot::errors::code_for(&e).id, e);
             return 126;
         }
     };
-    match tracer.run(child) {
+    let result = match tracer.run(child) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("mox-proot: 引擎错误: {}", e);
+            eprintln!("mox-proot: 引擎错误 [{}]: {}", crate::proot::errors::code_for(&e).id, e);
             125
         }
+    };
+    // 结构化 trace：引擎退出后一次性落盘（MOX_TRACE=1 才可能产生文件）。
+    if tracer.trace_enabled() {
+        let path = crate::proot::trace::trace_path(&settings::default_root_dir());
+        if let Err(e) = tracer.flush_trace(&path) {
+            eprintln!("mox-proot: trace 落盘失败: {}", e);
+        }
     }
+    result
 }
 
 /// 初始 execve 的宿主侧预解析（guest 解释器问题的入口解法，M6）。
@@ -766,6 +820,9 @@ fn print_usage(w: &mut dyn std::io::Write) {
            --dry-run            只打印执行计划，不真启动（rootfs 可不存在）\n\
            --seccomp            显式开启 seccomp 加速器（默认关；-v 下自动让位）\n\
            --no-seccomp         显式关闭加速器（覆盖 MOX_SECCOMP=1）\n\
+           --probe              只跑网络探测（三路 + 缓存），人话 + JSON\n\
+           --probe --refresh    跳过缓存强制重探；--probe --json 只输出 JSON\n\
+           --security-report    安全能力契约报告；加 --json 只输出机读 JSON\n\
            --                   其后按原样视为命令\n\
          \n\
          其他命令：\n\
@@ -907,6 +964,9 @@ const KNOWN_SUBCOMMANDS: &[&str] = &[
     "doctor",
     "dry-run",
     "snapshot",
+    "--probe",
+    "--refresh",
+    "--security-report",
 ];
 
 /// 剥离 `--json`/`--plain` 等全局开关后，取真正的子命令。

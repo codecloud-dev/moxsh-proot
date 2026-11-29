@@ -41,6 +41,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::proot::elf::{resolve_exec_chain, ExecPlan};
+use crate::proot::trace::{TraceEvent, TraceLog};
 use crate::proot::translate::{normalize, FakeRootAction, TranslateRules};
 use crate::proot::{ProotError, ProotResult};
 
@@ -338,6 +339,44 @@ pub mod sysnr {
     /// mmap(void *addr, size_t length, int prot, int flags, int fd, off_t off)
     /// —— scratch 注入专用（不在拦截表内：内核替身执行，不经翻译）。
     pub const MMAP: u64 = 222;
+
+    /// 内部号 → 可读名字（结构化 trace 用；未知号回退 `syscall(<n>)`）。
+    /// 只覆盖路径类与常见拦截号，够审计统计使用，不追求全表。
+    pub fn name(inr: u64) -> String {
+        let s = match inr {
+            OPENAT => "openat",
+            OPENAT2 => "openat2",
+            OPEN => "open",
+            NEWFSTATAT => "newfstatat",
+            STAT => "stat",
+            LSTAT => "lstat",
+            STATX => "statx",
+            READLINK => "readlink",
+            READLINKAT => "readlinkat",
+            GETCWD => "getcwd",
+            CHDIR => "chdir",
+            MKDIR | MKDIRAT => "mkdir",
+            UNLINK | UNLINKAT => "unlink",
+            SYMLINK | SYMLINKAT => "symlink",
+            RENAME | RENAMEAT | RENAMEAT2 => "rename",
+            TRUNCATE => "truncate",
+            FACCESSAT | FACCESSAT2 | ACCESS => "access",
+            MKNOD | MKNODAT => "mknod",
+            CHMOD | FCHMODAT | FCHMODAT2 | FCHMOD => "chmod",
+            CHOWN | LCHOWN | FCHOWNAT | FCHOWN => "chown",
+            UTIMENSAT | UTIMES | FUTIMESAT => "utimensat",
+            EXECVE => "execve",
+            EXECVEAT => "execveat",
+            PRCTL => "prctl",
+            CLONE | CLONE3 => "clone",
+            LINK | LINKAT => "link",
+            NAME_TO_HANDLE_AT => "name_to_handle_at",
+            MOUNT => "mount",
+            UMOUNT2 => "umount2",
+            _ => return format!("syscall({})", inr),
+        };
+        s.to_string()
+    }
 }
 
 /// 拦截动作分类（[`syscall_plan`] 的返回）。
@@ -1261,6 +1300,8 @@ pub struct Tracer {
     /// `PTRACE_SYSCALL`，避免把非拦截 syscall 重新拖回双停。未启用时恒为
     /// 既有 `PTRACE_SYSCALL` 双停路径（安全默认）。
     seccomp: bool,
+    /// 结构化 trace 缓冲（`MOX_TRACE=1` 才记录，默认零开销）。
+    trace: TraceLog,
 }
 
 /// tracee 地址空间内的 scratch 区（mmap 注入的产物）。
@@ -1325,7 +1366,18 @@ impl Tracer {
             // 与子进程侧共用 seccomp_active()：诊断模式(-v/MOX_DBG)自动让位，
             // 避免「子进程装过滤器、tracer 不认」的不一致挂死 / SIGABRT。
             seccomp: seccomp_active(),
+            trace: TraceLog::new(),
         }
+    }
+
+    /// 结构化 trace 是否启用（供 CLI 决定是否落盘）。
+    pub fn trace_enabled(&self) -> bool {
+        self.trace.is_enabled()
+    }
+
+    /// 引擎退出前把 trace 缓冲落盘为 JSONL。关闭/空表不产生文件。
+    pub fn flush_trace(&self, path: &std::path::Path) -> std::io::Result<()> {
+        self.trace.flush(path)
     }
 
     /// 设置初始 guest 程序路径（comm 伪装 + `/proc/self/exe` 还原）。
@@ -1422,6 +1474,7 @@ impl Tracer {
             }
         };
         let new = host.to_string_lossy().into_owned();
+        let trace_start = std::time::Instant::now();
         dbg_log!(
             "[dbg] pid={} enter slot={} guest={} host={}",
             pid,
@@ -1430,6 +1483,7 @@ impl Tracer {
             new
         );
         if new == guest {
+            self.trace_record(pid, regs, guest, &new, "unchanged", trace_start);
             return RewriteOutcome::Unchanged;
         }
         let orig_len = guest.len();
@@ -1445,22 +1499,63 @@ impl Tracer {
                 .get_mut(&pid)
                 .map(|region| region.alloc(new.len() + 1));
             let Some(target) = target else {
+                self.trace_record(pid, regs, guest, &new, "skipped", trace_start);
                 return RewriteOutcome::SkippedTooLong;
             };
-            let mut with_nul = new.into_bytes();
+            let mut with_nul = new.clone().into_bytes();
             with_nul.push(0);
             if write_child_bytes(pid, target, &with_nul).is_err() {
+                self.trace_record(pid, regs, guest, &new, "unreadable", trace_start);
                 return RewriteOutcome::Unreadable;
             }
             regs.set_arg(slot_idx as usize, target);
+            self.trace_record(pid, regs, guest, &new, "relocated", trace_start);
             return RewriteOutcome::WrittenRelocated;
         }
-        let mut with_nul = new.into_bytes();
+        let mut with_nul = new.clone().into_bytes();
         with_nul.push(0);
-        match write_child_bytes(pid, addr, &with_nul) {
+        let outcome = match write_child_bytes(pid, addr, &with_nul) {
             Ok(()) => RewriteOutcome::Written,
             Err(_) => RewriteOutcome::Unreadable,
+        };
+        self.trace_record(
+            pid,
+            regs,
+            guest,
+            &new,
+            if outcome == RewriteOutcome::Written {
+                "written"
+            } else {
+                "unreadable"
+            },
+            trace_start,
+        );
+        outcome
+    }
+
+    /// 记录一次路径改写决策到结构化 trace（关闭时是零开销布尔判断）。
+    fn trace_record(
+        &self,
+        pid: libc::pid_t,
+        regs: &Regs,
+        guest: &str,
+        host: &str,
+        outcome: &str,
+        start: std::time::Instant,
+    ) {
+        if !self.trace.is_enabled() {
+            return;
         }
+        let inr = to_internal_nr(regs.nr()).unwrap_or(regs.nr());
+        self.trace.record(TraceEvent {
+            pid,
+            syscall: sysnr::name(inr),
+            guest: guest.to_string(),
+            host: host.to_string(),
+            binding: self.rules.binding_hit(guest),
+            outcome: outcome.to_string(),
+            cost_ns: start.elapsed().as_nanos(),
+        });
     }
 
     /// EXECVE enter：动态 ELF 的「显式解释器调用」改写（运行时版，

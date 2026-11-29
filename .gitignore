@@ -19,3 +19,6 @@ Thumbs.db
 # ── Python 校验（py_compile）产物 ──────────────────────────────
 __pycache__/
 *.pyc
+
+# C 探针编译产物（源码与 Makefile 入库，二进制不入库）
+/c/probe

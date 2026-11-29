@@ -26,8 +26,8 @@
 
 use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// IPv4 公共 DNS 回退（国内双备）：阿里 + 腾讯。
 /// 与 Kotlin 侧 `BootstrapInstaller.DEFAULT_DNS_CSV` 同口径。
@@ -372,6 +372,331 @@ pub fn network_report(profile: &NetworkProfile, hosts_added: usize, egress_ok: b
     out
 }
 
+/// 探测结果缓存格式版本。JSON 字段增减时递增，旧缓存自动失效。
+pub const PROBE_SCHEMA: u32 = 1;
+
+/// 探测缓存有效期：24 小时。到期后重新探测。
+pub const PROBE_TTL_SECS: u64 = 24 * 60 * 60;
+
+/// 一次网络探测的快照，同时用于人话报告与 JSON 输出。
+///
+/// `fingerprint` 记录本机网络接口集合的摘要，`kernel_release` 记录内核版本：
+/// 二者任一变化即视为换网/换环境，缓存作废，避免换了网络还沿用旧结论。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeResult {
+    pub schema: u32,
+    pub v4_ok: bool,
+    pub v6_ok: bool,
+    pub clat: bool,
+    pub probed_at: u64,
+    pub kernel_release: String,
+    pub fingerprint: String,
+}
+
+impl Default for ProbeResult {
+    fn default() -> Self {
+        Self {
+            schema: PROBE_SCHEMA,
+            v4_ok: false,
+            v6_ok: false,
+            clat: false,
+            probed_at: 0,
+            kernel_release: String::new(),
+            fingerprint: String::new(),
+        }
+    }
+}
+
+/// 判断缓存是否仍有效。时钟回拨（now < probed_at）按过期处理。
+pub fn probe_is_fresh(p: &ProbeResult, now: u64, kernel: &str, fingerprint: &str) -> bool {
+    p.schema == PROBE_SCHEMA
+        && p.probed_at <= now
+        && now - p.probed_at < PROBE_TTL_SECS
+        && p.kernel_release == kernel
+        && p.fingerprint == fingerprint
+}
+
+/// 从 `/proc/net/if_inet6` 文本判断是否处于 464XLAT / NAT64 环境。
+///
+/// 命中任一条件即为真：接口名以 `clat` 开头（Android 的 CLAT 接口），
+/// 或地址含 NAT64 熟知前缀 `64:ff9b`（hex `0064ff9b`）。接口名取每行
+/// 空白分隔的最后一个字段，与内核 proc 输出格式一致。
+pub fn detect_clat_from_if_inet6(text: &str) -> bool {
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let iface = fields.last().copied().unwrap_or("");
+        if iface.to_ascii_lowercase().starts_with("clat") {
+            return true;
+        }
+        if let Some(addr) = fields.first() {
+            if addr.len() >= 8 && addr[..8].eq_ignore_ascii_case("0064ff9b") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 从 proc 文本生成网络指纹：接口名集合排序后拼接，接口变化即摘要变化。
+/// 优先用 `if_inet6`，无 IPv6 时退回 `dev`。两个入参分开便于单测注入。
+pub fn network_fingerprint_from_texts(inet6: &str, dev: &str) -> String {
+    let mut ifaces: Vec<String> = Vec::new();
+    for line in inet6.lines() {
+        if let Some(iface) = line.split_whitespace().last() {
+            if !iface.is_empty() && !ifaces.iter().any(|x| x == iface) {
+                ifaces.push(iface.to_string());
+            }
+        }
+    }
+    if ifaces.is_empty() {
+        for line in dev.lines() {
+            if let Some(name) = line.split(':').next() {
+                let name = name.trim();
+                if !name.is_empty() && !ifaces.iter().any(|x| x == name) {
+                    ifaces.push(name.to_string());
+                }
+            }
+        }
+    }
+    ifaces.sort();
+    ifaces.join(",")
+}
+
+/// 当前 Unix 秒（时钟异常时回退 0，使缓存失效重探）。
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 读取本机内核版本（用于缓存失效判定）。读不到返回空串。
+pub fn kernel_release() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+/// 读取本机网络指纹。
+pub fn network_fingerprint() -> String {
+    let inet6 = std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default();
+    let dev = std::fs::read_to_string("/proc/net/dev").unwrap_or_default();
+    network_fingerprint_from_texts(&inet6, &dev)
+}
+
+/// 探测 464XLAT / NAT64：读 `/proc/net/if_inet6` 判断 CLAT 接口。
+pub fn detect_clat() -> bool {
+    let text = std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default();
+    detect_clat_from_if_inet6(&text)
+}
+
+/// 探测缓存路径：`$PREFIX/var/mox/probe.json`，无 PREFIX 时退回默认数据根。
+pub fn probe_cache_path(prefix: &Path) -> PathBuf {
+    prefix.join("var/mox/probe.json")
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+impl ProbeResult {
+    /// 序列化为稳定字段序的 JSON，供 `jq` 与缓存复用。
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"schema\":{},\"v4_ok\":{},\"v6_ok\":{},\"clat\":{},\"probed_at\":{},\"kernel_release\":\"{}\",\"fingerprint\":\"{}\"}}",
+            self.schema,
+            self.v4_ok,
+            self.v6_ok,
+            self.clat,
+            self.probed_at,
+            json_escape(&self.kernel_release),
+            json_escape(&self.fingerprint),
+        )
+    }
+
+    /// 解析本模块写出的 JSON。字段缺失或类型错误返回 None（缓存作废重探）。
+    pub fn from_json(json: &str) -> Option<Self> {
+        fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+            let pat = format!("\"{}\":", key);
+            let i = json.find(&pat)? + pat.len();
+            let rest = json[i..].trim_start();
+            if let Some(s) = rest.strip_prefix('"') {
+                let end = s.find('"')?;
+                Some(&s[..end])
+            } else {
+                let end = rest
+                    .find([',', '}'])
+                    .unwrap_or(rest.len());
+                Some(rest[..end].trim())
+            }
+        }
+        fn unescape(s: &str) -> String {
+            let mut out = String::with_capacity(s.len());
+            let mut chars = s.chars();
+            while let Some(c) = chars.next() {
+                if c != '\\' {
+                    out.push(c);
+                    continue;
+                }
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => out.push(other),
+                    None => break,
+                }
+            }
+            out
+        }
+        Some(Self {
+            schema: field(json, "schema")?.parse().ok()?,
+            v4_ok: field(json, "v4_ok")? == "true",
+            v6_ok: field(json, "v6_ok")? == "true",
+            clat: field(json, "clat")? == "true",
+            probed_at: field(json, "probed_at")?.parse().ok()?,
+            kernel_release: unescape(field(json, "kernel_release")?),
+            fingerprint: unescape(field(json, "fingerprint")?),
+        })
+    }
+}
+
+/// 读取缓存；仅当 schema、时效、内核版本、网络指纹全部匹配时返回。
+pub fn load_cached_probe(
+    path: &Path,
+    now: u64,
+    kernel: &str,
+    fingerprint: &str,
+) -> Option<ProbeResult> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let p = ProbeResult::from_json(&text)?;
+    if probe_is_fresh(&p, now, kernel, fingerprint) {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+/// 写缓存：先建目录，再原子 rename，避免半截 JSON 被下次读到。
+pub fn save_cached_probe(path: &Path, p: &ProbeResult) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, p.to_json())?;
+    std::fs::rename(&tmp, path)
+}
+
+/// 带缓存的探测主入口。refresh=true 跳过缓存强制重探。
+///
+/// 出网探测的 v4 部分只测一次 TCP（`probe_egress`）；v6 用路由探测
+/// （`probe_ipv6`）；CLAT 读 proc。三者独立，互不拖累——纯 v6 APN 下
+/// v4 探测失败不影响 v6 结论，报告按 `v4_ok || v6_ok || clat` 判出网。
+pub fn probe_network(prefix: &Path, refresh: bool, now: u64) -> ProbeResult {
+    let kernel = kernel_release();
+    let fingerprint = network_fingerprint();
+    let path = probe_cache_path(prefix);
+    if !refresh {
+        if let Some(cached) = load_cached_probe(&path, now, &kernel, &fingerprint) {
+            return cached;
+        }
+    }
+    let fresh = ProbeResult {
+        schema: PROBE_SCHEMA,
+        v4_ok: probe_egress(),
+        v6_ok: probe_ipv6(),
+        clat: detect_clat(),
+        probed_at: now,
+        kernel_release: kernel,
+        fingerprint,
+    };
+    let _ = save_cached_probe(&path, &fresh);
+    fresh
+}
+
+/// 综合出网判定：v4、v6、CLAT 任一可用即视为有出网能力。
+pub fn egress_available(p: &ProbeResult) -> bool {
+    p.v4_ok || p.v6_ok || p.clat
+}
+
+/// 根据探测结果决定是否把 v6 nameserver 写入 resolv.conf。
+/// 纯 v4 网络（v6 探测失败且无 CLAT）不写 v6，避免每条查询先等 v6 超时。
+pub fn build_profile_with_probe(system_dns_csv: &str, p: &ProbeResult) -> NetworkProfile {
+    let v6_usable = p.v6_ok || p.clat;
+    let dns = {
+        let parsed = parse_dns_csv(system_dns_csv);
+        if parsed.is_empty() {
+            let mut d: Vec<DnsServer> = DEFAULT_DNS_V4
+                .iter()
+                .map(|a| DnsServer {
+                    addr: (*a).to_string(),
+                    is_v6: false,
+                })
+                .collect();
+            if v6_usable {
+                d.extend(DEFAULT_DNS_V6.iter().map(|a| DnsServer {
+                    addr: (*a).to_string(),
+                    is_v6: true,
+                }));
+            }
+            d
+        } else {
+            let mut d = parsed;
+            if v6_usable && !d.iter().any(|s| s.is_v6) {
+                d.push(DnsServer {
+                    addr: DEFAULT_DNS_V6[0].to_string(),
+                    is_v6: true,
+                });
+            }
+            d
+        }
+    };
+    NetworkProfile {
+        dns,
+        search: Vec::new(),
+        hosts_extra: Vec::new(),
+        ipv6_ok: v6_usable,
+    }
+}
+
+/// 探测报告：人话 + JSON 双输出，供 `--probe` 使用。
+pub fn probe_report(p: &ProbeResult) -> String {
+    let mut out = String::new();
+    out.push_str("== mox-proot 网络探测 ==\n");
+    out.push_str(&format!("IPv4 出网：{}\n", if p.v4_ok { "通" } else { "不通" }));
+    out.push_str(&format!("IPv6 路由：{}\n", if p.v6_ok { "通" } else { "不通" }));
+    out.push_str(&format!(
+        "464XLAT/NAT64：{}\n",
+        if p.clat { "检测到" } else { "未检测到" }
+    ));
+    out.push_str(&format!(
+        "综合出网：{}\n",
+        if egress_available(p) {
+            "可用"
+        } else {
+            "不可用（检查宿主网络）"
+        }
+    ));
+    out.push_str(&format!("内核：{}\n", p.kernel_release));
+    out.push_str(&format!("网络指纹：{}\n", p.fingerprint));
+    out.push_str(&format!("JSON：{}\n", p.to_json()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +801,132 @@ mod tests {
                 .unwrap();
         assert_eq!(again, 0);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sample_probe(now: u64) -> ProbeResult {
+        ProbeResult {
+            schema: PROBE_SCHEMA,
+            v4_ok: true,
+            v6_ok: false,
+            clat: false,
+            probed_at: now,
+            kernel_release: "5.15.0".into(),
+            fingerprint: "lo,wlan0".into(),
+        }
+    }
+
+    #[test]
+    fn probe_is_fresh_respects_ttl_kernel_and_fingerprint() {
+        let p = sample_probe(1_000_000);
+        assert!(probe_is_fresh(&p, 1_000_000, "5.15.0", "lo,wlan0"));
+        assert!(probe_is_fresh(
+            &p,
+            1_000_000 + PROBE_TTL_SECS - 1,
+            "5.15.0",
+            "lo,wlan0"
+        ));
+        // 到期
+        assert!(!probe_is_fresh(
+            &p,
+            1_000_000 + PROBE_TTL_SECS,
+            "5.15.0",
+            "lo,wlan0"
+        ));
+        // 时钟回拨
+        assert!(!probe_is_fresh(&p, 999_999, "5.15.0", "lo,wlan0"));
+        // 换内核
+        assert!(!probe_is_fresh(&p, 1_000_000, "6.1.0", "lo,wlan0"));
+        // 换网络
+        assert!(!probe_is_fresh(&p, 1_000_000, "5.15.0", "lo,rmnet0"));
+        // 旧 schema
+        let mut old = p.clone();
+        old.schema = 0;
+        assert!(!probe_is_fresh(&old, 1_000_000, "5.15.0", "lo,wlan0"));
+    }
+
+    #[test]
+    fn detect_clat_by_iface_and_nat64_prefix() {
+        let by_name = "00000000000000000000000000000001 01 40 00 00 00 00 00 clat4\n";
+        assert!(detect_clat_from_if_inet6(by_name));
+        let by_prefix = "0064ff9b000000000000000000000000 02 40 00 00 00 00 00 wlan0\n";
+        assert!(detect_clat_from_if_inet6(by_prefix));
+        let none = "00000000000000000000000000000001 01 40 00 00 00 00 00 lo\n";
+        assert!(!detect_clat_from_if_inet6(none));
+    }
+
+    #[test]
+    fn network_fingerprint_sorted_dedup_and_dev_fallback() {
+        let inet6 = "a 01 40 00 00 00 00 00 wlan0\nb 01 40 00 00 00 00 00 lo\nc 01 40 00 00 00 00 00 wlan0\n";
+        assert_eq!(network_fingerprint_from_texts(inet6, ""), "lo,wlan0");
+        // 无 IPv6 时退回 dev
+        let dev = "  wlan0: flags\n  eth0: flags\n";
+        assert_eq!(network_fingerprint_from_texts("", dev), "eth0,wlan0");
+    }
+
+    #[test]
+    fn probe_json_round_trip() {
+        let p = ProbeResult {
+            schema: PROBE_SCHEMA,
+            v4_ok: true,
+            v6_ok: true,
+            clat: false,
+            probed_at: 1_700_000_000,
+            kernel_release: "6.1.0-android".into(),
+            fingerprint: "lo,wlan0".into(),
+        };
+        let json = p.to_json();
+        assert!(json.contains("\"v4_ok\":true"));
+        assert_eq!(ProbeResult::from_json(&json), Some(p));
+        assert_eq!(ProbeResult::from_json("not json"), None);
+    }
+
+    #[test]
+    fn probe_report_v6_or_clat_enables_v6_dns() {
+        let mut p = sample_probe(0);
+        // 纯 v4：不写 v6
+        let profile = build_profile_with_probe("", &p);
+        assert!(profile.dns.iter().all(|d| !d.is_v6));
+        assert!(!profile.ipv6_ok);
+        assert!(egress_available(&p)); // v4_ok=true → 有出网
+        // v6 可用：写 v6
+        p.v6_ok = true;
+        let profile = build_profile_with_probe("", &p);
+        assert!(profile.dns.iter().any(|d| d.is_v6));
+        assert!(profile.ipv6_ok);
+        // 纯 CLAT（v4/v6 路由探测失败）也算有出网、写 v6
+        let mut clat = sample_probe(0);
+        clat.v4_ok = false;
+        clat.clat = true;
+        assert!(egress_available(&clat));
+        assert!(build_profile_with_probe("", &clat).ipv6_ok);
+        // 全不通
+        let mut dead = sample_probe(0);
+        dead.v4_ok = false;
+        assert!(!egress_available(&dead));
+    }
+
+    #[test]
+    fn cached_probe_round_trip_with_real_file() {
+        let dir = std::env::temp_dir().join(format!("mox-proot-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = probe_cache_path(&dir);
+        let p = sample_probe(1_000_000);
+        save_cached_probe(&path, &p).unwrap();
+        assert_eq!(
+            load_cached_probe(&path, 1_000_100, "5.15.0", "lo,wlan0"),
+            Some(p)
+        );
+        // 换内核 → 缓存作废
+        assert_eq!(
+            load_cached_probe(&path, 1_000_100, "6.1.0", "lo,wlan0"),
+            None
+        );
+        // 过期 → 作废
+        assert_eq!(
+            load_cached_probe(&path, 1_000_000 + PROBE_TTL_SECS, "5.15.0", "lo,wlan0"),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

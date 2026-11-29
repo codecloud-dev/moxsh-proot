@@ -40,6 +40,8 @@ pub mod device_claim;
 pub mod device_code;
 pub mod distro;
 pub mod doctor;
+/// 稳定错误码契约：文本 CLI 与 trace 共用的 `MOX_E0xx` + errno。
+pub mod errors;
 pub mod elf;
 pub mod fan;
 pub mod launcher;
@@ -66,10 +68,14 @@ pub mod recipe_share;
 pub mod redeem;
 pub mod script;
 pub mod seccomp;
+/// 安全能力报告：`--security-report` 的机读契约输出。
+pub mod security_report;
 pub mod settings;
 /// 容器秒级快照 / 克隆：hardlink 复制 + 原子回滚（复用 restore 的暂存切换原语）。
 pub mod snapshot;
 pub mod symlink_fix;
+/// 结构化 trace：路径翻译决策写入 `mox-trace.jsonl`，供审计统计。
+pub mod trace;
 pub mod translate;
 /// TUI 控制台（0.4.0，roadmap §6）：ratatui 第三二进制 `mox-proot-tui` 与
 /// `mox-proot tui` / `mox-proot-distro tui` 子命令共用。复用本模块全部

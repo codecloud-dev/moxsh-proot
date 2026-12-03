@@ -136,7 +136,7 @@ pub fn recommended_resolve_flags(remote_rootfs: bool) -> u64 {
 /// 静态二进制（`interp == None`）没有动态链接器，preload 对其无效；若仍
 /// 注入会造成语义断裂。动态二进制才启用。
 pub fn preload_enabled(interp: Option<&str>) -> bool {
-    interp.is_some()
+    interp.is_some_and(|s| !s.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -195,5 +195,13 @@ mod tests {
     fn preload_only_for_dynamic() {
         assert!(!preload_enabled(None), "静态二进制不注入 preload");
         assert!(preload_enabled(Some("/lib/ld-musl-x86_64.so.1")));
+    }
+
+    #[test]
+    fn preload_rejects_empty_interp() {
+        // 空 interpreter 路径等同没有动态链接器；此前 Some("") 被误判为动态，
+        // 会对静态/损坏二进制注入无效 preload，造成语义断裂。
+        assert!(!preload_enabled(Some("")));
+        assert!(!preload_enabled(Some("   ")));
     }
 }

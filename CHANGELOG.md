@@ -8,7 +8,8 @@
 
 ### 修复
 
-- **静态二进制 preload 边界**：`preload_enabled(Some(""))` 此前被误判为动态二进制并对空/纯空白 interpreter 注入无效 preload；现拒绝空路径，避免语义断裂。测试 361 通过、clippy 全绿。
+- **静态二进制 preload 边界**：`preload_enabled(Some(""))` 此前被误判为动态二进制并对空/纯空白 interpreter 注入无效 preload；现拒绝空路径。
+- **依赖安全**：TUI 可选依赖 `ratatui` 0.29 → 0.30.2，其间接依赖 `lru` 0.12.5 → 0.18.5，修复 RUSTSEC-2026-0253（use-after-free）导致的 CI `cargo audit` 失败；全特性测试 373 通过、clippy 全绿。
 
 ## [0.9.3] - 2026-11-21
 

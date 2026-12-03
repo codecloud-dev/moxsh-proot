@@ -25,7 +25,7 @@ flate2 = "=1.1.11"
 # TUI 控制台（0.4.0，roadmap §6）：仅 `tui` feature 启用，桌面二进制 mox-proot-tui 专用。
 # 不污染 Android NDK 构建——cdylib 在 feature 关闭时不编入 ratatui/crossterm。
 # 版本用 ^ 容差由 Cargo.lock 钉死（首次解析后转 = 精确锁定，对齐全仓策略）。
-ratatui = { version = "0.29", optional = true }
+ratatui = { version = "0.30", optional = true }
 crossterm = { version = "0.28", optional = true }
 # 终端二维码（半块字符渲染）：仅 TUI/桌面 `mox-proot-tui` 与 `login` 子命令（tui feature）启用，
 # 与 ratatui/crossterm 同样特性门控，不污染引擎 cdylib 与 Android 构建。

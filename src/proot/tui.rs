@@ -287,7 +287,7 @@ impl App {
             });
         }
         for s in specs {
-            if installed_ids.iter().any(|i| *i == s.id) {
+            if installed_ids.contains(&s.id) {
                 continue;
             }
             rows.push(DistroRow {
@@ -519,7 +519,7 @@ impl App {
 
     fn install_link(&mut self, name: &str) {
         // 内置短链名即发行版 id（alpine/ubuntu/debian/kali）。
-        if links::builtin_names().iter().any(|n| *n == name) {
+        if links::builtin_names().contains(&name) {
             self.install(name);
         } else {
             self.status = format!(

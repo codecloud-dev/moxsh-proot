@@ -66,7 +66,10 @@ jobs:
         with:
           tool: cargo-audit
       - name: cargo audit
-        run: cargo audit
+        # RUSTSEC-2026-0620 仅影响 curve25519-dalek 的 AVX-512 后端（需 nightly +
+        # avx512ifma/avx512vl）；本项目 CI 用 stable、Android 目标 aarch64，官方
+        # workaround「compile on stable」即不受影响。精确豁免这一条，其余一律放行失败。
+        run: cargo audit --ignore RUSTSEC-2026-0620
 
   ndk-cross:
     name: Android aarch64 交叉编译检查

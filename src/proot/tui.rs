@@ -392,12 +392,9 @@ impl App {
                     .recipe_state
                     .selected()
                     .and_then(|i| self.recipes.recipes.get(i))
+                    .cloned()
                 {
-                    self.status = format!(
-                        "配方 `{}` 安装属于 0.3.0 配方系统（尚未实现）；索引已加载 {} 个配方。",
-                        r.id,
-                        self.recipes.recipes.len()
-                    );
+                    self.apply_recipe(&r.id);
                 }
             }
             TAB_WIZARD => self.run_wizard(),
@@ -527,6 +524,56 @@ impl App {
                 name
             );
         }
+    }
+
+    /// 选择配方应用的目标容器：发行版 tab 当前选中的已装容器优先，否则第一个已装容器。
+    fn pick_recipe_distro(&self) -> Option<String> {
+        pick_recipe_distro_from(
+            self.distro_state.selected(),
+            &self.rows,
+        )
+    }
+
+    /// 应用配方到目标容器（0.3.0 配方系统收口）。
+    ///
+    /// 目标容器选择：发行版 tab 当前选中的已装容器优先；否则取第一个已装容器。
+    /// 没有任何已装容器时提示先安装，不进容器、不落盘。配方脚本由
+    /// [`RecipeIndex::apply`] 落进容器 /tmp 后执行，门禁（专属/付费）由引擎统一裁决。
+    /// `apply` 会 `exec_into` 进容器并阻塞，故临时退出 TUI（离开备用屏幕 + raw 模式），
+    /// 容器命令结束后自动恢复 TUI 并显示结果。
+    fn apply_recipe(&mut self, recipe_id: &str) {
+        let distro_id = match self.pick_recipe_distro() {
+            Some(d) => d,
+            None => {
+                self.status = "应用配方前请先安装一个发行版（发行版页选中后回车）。".into();
+                return;
+            }
+        };
+
+        let root = self.root.clone();
+        let rid = recipe_id.to_string();
+        self.status = format!("正在容器 `{}` 中应用配方 `{}`…", distro_id, rid);
+        let rid_owned = rid.clone();
+        let distro_owned = distro_id.clone();
+        let rc = leave_tui_for(move || {
+            let idx = RecipeIndex::load();
+            match idx.apply(&root, &rid_owned, &distro_owned) {
+                Ok(code) if code == 0 => 0,
+                Ok(code) => {
+                    eprintln!("mox-proot: 配方 {} 在容器 {} 内退出码 {}", rid_owned, distro_owned, code);
+                    code
+                }
+                Err(e) => {
+                    eprintln!("mox-proot: 配方应用失败: {}", e);
+                    1
+                }
+            }
+        });
+        self.status = if rc == 0 {
+            format!("配方 `{}` 已在容器 `{}` 内应用完成。", rid, distro_id)
+        } else {
+            format!("配方 `{}` 应用失败（退出码 {}），详见上方输出。", rid, rc)
+        };
     }
 
     fn remove(&mut self) {
@@ -1257,7 +1304,7 @@ fn render_recipes(f: &mut ratatui::Frame, area: Rect, app: &App) {
         .collect();
     if items.is_empty() {
         let p = Paragraph::new(
-            "暂无配方索引（recipes/index.toml 未部署）。配方系统属 0.3.0（未开始）。",
+            "暂无配方索引（recipes/index.toml 未部署）。设置 MOX_RECIPE_DIR 指向配方目录后可加载。",
         )
         .block(Block::default().borders(Borders::ALL).title("配方"))
         .wrap(Wrap { trim: true });
@@ -1455,9 +1502,40 @@ fn throw_to_shell(cmd: &str) {
     });
 }
 
+/// 配方目标容器选择规则（纯函数）：当前选中的已装容器优先，否则第一个已装容器。
+fn pick_recipe_distro_from(selected: Option<usize>, rows: &[DistroRow]) -> Option<String> {
+    selected
+        .and_then(|i| rows.get(i))
+        .filter(|r| r.installed)
+        .or_else(|| rows.iter().find(|r| r.installed))
+        .map(|r| r.id.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipe_distro_pick_prefers_selected_installed() {
+        let rows = vec![
+            DistroRow { id: "alpine".into(), name: "Alpine".into(), installed: true },
+            DistroRow { id: "ubuntu".into(), name: "Ubuntu".into(), installed: true },
+            DistroRow { id: "debian".into(), name: "Debian".into(), installed: false },
+        ];
+        // 选中第 2 个（已装 ubuntu）→ 优先它，而不是第 1 个 alpine。
+        assert_eq!(pick_recipe_distro_from(Some(1), &rows).as_deref(), Some("ubuntu"));
+        // 选中的是未装 debian → 回退第一个已装 alpine。
+        assert_eq!(pick_recipe_distro_from(Some(2), &rows).as_deref(), Some("alpine"));
+        // 无选中 → 回退第一个已装。
+        assert_eq!(pick_recipe_distro_from(None, &rows).as_deref(), Some("alpine"));
+    }
+
+    #[test]
+    fn recipe_distro_pick_none_when_no_installed() {
+        let rows = vec![DistroRow { id: "kali".into(), name: "Kali".into(), installed: false }];
+        assert_eq!(pick_recipe_distro_from(Some(0), &rows), None);
+        assert_eq!(pick_recipe_distro_from(None, &[]), None);
+    }
 
     #[test]
     fn app_new_populates_builtins_without_panic() {

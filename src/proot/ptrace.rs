@@ -58,21 +58,35 @@ pub fn diag_enabled() -> bool {
     VERBOSE.load(Ordering::Relaxed) > 0 || std::env::var("MOX_DBG").is_ok()
 }
 
-/// 纯判定：给定 `MOX_SECCOMP` 的取值，是否算「显式请求开启加速」。
+/// seccomp 开关环境变量。默认开启，仅精确值 `"0"` 关闭。
+pub const SECCOMP_ENV: &str = "MOX_PROOT_SECCOMP";
+/// 旧变量名。新名优先；仅精确值 `"1"` 表示开启，兼容既有脚本。
+const LEGACY_SECCOMP_ENV: &str = "MOX_SECCOMP";
+
+/// 纯判定：给定新名/旧名的取值，本次是否启用 seccomp 加速器。
 ///
-/// 旧实现用 `var_os(...).is_some()`：只要变量存在就算开启，
-/// 于是 `MOX_SECCOMP=0`（用户想关）也照样启用，关不掉。这里改为只认
-/// 精确值 `"1"`；`"0"`、空串、其它任意值、未设置一律不启用。
+/// - 新名存在：只有精确 `"0"` 关闭；`"1"`、空串、其它值、非 UTF-8
+///   一律按默认开启（非法值由 `report_seccomp_gate` 告警）。
+/// - 新名缺失：回落旧名，只有精确 `"1"` 开启（保留旧语义）；
+/// - 两者都缺失：默认开启。
+///
 /// 抽成纯函数便于单测逐个取值覆盖，且不触碰进程级 env（避免并行测试竞态）。
-fn seccomp_enabled_value(v: Option<&str>) -> bool {
-    matches!(v, Some("1"))
+fn seccomp_enabled_value(v: Option<&str>, legacy: Option<&str>) -> bool {
+    match v {
+        Some("0") => false,
+        Some(_) => true,
+        None => match legacy {
+            Some(_) => matches!(legacy, Some("1")),
+            None => true,
+        },
+    }
 }
 
-/// 用户是否显式请求 seccomp 加速（读当前进程 env）。
+/// 用户是否请求 seccomp 加速（读当前进程 env，新名优先）。
 fn seccomp_requested() -> bool {
-    // `var` 遇到非 UTF-8 取值返回 Err，按未启用处理（告警由
-    // `report_seccomp_gate` 负责，这里只管布尔判定）。
-    seccomp_enabled_value(std::env::var("MOX_SECCOMP").ok().as_deref())
+    let v = std::env::var(SECCOMP_ENV).ok();
+    let legacy = std::env::var(LEGACY_SECCOMP_ENV).ok();
+    seccomp_enabled_value(v.as_deref(), legacy.as_deref())
 }
 
 /// seccomp 加速器是否真正启用。
@@ -80,7 +94,7 @@ fn seccomp_requested() -> bool {
 /// `-v`/`MOX_DBG` 诊断模式与 seccomp 加速器**语义互斥**：
 /// 诊断日志依赖 syscall enter/exit 双停，而 seccomp 把拦截面降为单停
 /// （`PTRACE_EVENT_SECCOMP` 入口停），叠加时事件分支与日志/状态机交错，
-/// 真机复测实测 `MOX_SECCOMP=1 mox-proot -v …` 直接 SIGABRT。seccomp 只是
+/// 真机复测实测 `MOX_PROOT_SECCOMP=1 mox-proot -v …` 直接 SIGABRT。seccomp 只是
 /// 性能优化，诊断模式下自动让位即可，不影响翻译正确性。
 ///
 /// 必须 tracer 侧（`Tracer::new`）与子进程侧（`spawn_traced_with_cwd`）
@@ -97,33 +111,44 @@ pub fn seccomp_active() -> bool {
 /// 启动时报告 seccomp 门控状态（仅在主进程启动链路调用一次）。
 ///
 /// 覆盖两处「静默」问题：
-/// - `MOX_SECCOMP` 取值非法（既非 `"1"` 也非 `"0"`）时明确
-///   告警，避免用户以为开关生效；
-/// - 用户请求了加速（`=1`）却叠加诊断模式（`-v`/`MOX_DBG`），
-///   旧实现静默关闭加速，且诊断走全量双停 + 日志，比默认还慢，用户
-///   无从得知。这里打一行明确日志，说清「未启用加速 + 原因 + 如何恢复」。
+/// - `MOX_PROOT_SECCOMP` 取值非法（除 `"0"` 外）时明确告警，避免用户
+///   以为开关生效；旧变量名 `MOX_SECCOMP` 同时给出弃用提示；
+/// - 诊断模式（`-v`/`MOX_DBG`）下加速自动让位，旧实现静默关闭且诊断走
+///   全量双停 + 日志，用户无从得知。这里打一行明确日志。
 ///
 /// 不放进 `seccomp_active()`：该函数被 fork 后子进程与大量单测调用，在其中
 /// `eprintln!` 会重复打印、污染 guest stderr 与测试输出。调用方须在
 /// `set_verbose` **之后**调用，确保 `diag_enabled()` 已读到 CLI 的 `-v`。
 pub fn report_seccomp_gate() {
-    match std::env::var("MOX_SECCOMP") {
-        Ok(v) if v == "1" => {
-            if diag_enabled() {
-                eprintln!(
-                    "mox-proot: 已设 MOX_SECCOMP=1，但诊断模式（-v / MOX_DBG）下 seccomp 加速自动让位，本次未启用加速；诊断走全量 syscall 双停并输出日志，性能低于默认。如需加速请去掉 -v / MOX_DBG。"
-                );
-            }
-        }
-        Ok(v) if v == "0" => {} // 显式关闭，符合预期，静默
+    match std::env::var(SECCOMP_ENV) {
+        Ok(v) if v == "0" => return, // 显式关闭，符合预期，静默
+        Ok(v) if v == "1" => {}
         Ok(v) => eprintln!(
-            "mox-proot: MOX_SECCOMP 取值 {:?} 非法（仅 \"1\"=开启 / \"0\"=关闭），已按未启用处理。",
+            "mox-proot: MOX_PROOT_SECCOMP 取值 {:?} 非法（仅 \"0\"=关闭，其余按默认开启），本次仍按默认开启处理。",
             v
         ),
         Err(std::env::VarError::NotUnicode(_)) => {
-            eprintln!("mox-proot: MOX_SECCOMP 含非 UTF-8 取值，已按未启用处理。")
+            eprintln!("mox-proot: MOX_PROOT_SECCOMP 含非 UTF-8 取值，按默认开启处理。")
         }
-        Err(std::env::VarError::NotPresent) => {} // 未设置，静默
+        Err(std::env::VarError::NotPresent) => {
+            if let Ok(v) = std::env::var(LEGACY_SECCOMP_ENV) {
+                if matches!(v.as_str(), "0" | "1") {
+                    eprintln!(
+                        "mox-proot: MOX_SECCOMP 已弃用，请改用 MOX_PROOT_SECCOMP（默认开启，\"0\" 关闭）。"
+                    );
+                } else {
+                    eprintln!(
+                        "mox-proot: MOX_SECCOMP 取值 {:?} 非法，已按默认处理；请改用 MOX_PROOT_SECCOMP。",
+                        v
+                    );
+                }
+            }
+        }
+    }
+    if diag_enabled() {
+        eprintln!(
+            "mox-proot: 诊断模式（-v / MOX_DBG）下 seccomp 加速自动让位，本次未启用加速；诊断走全量 syscall 双停并输出日志，性能低于默认。如需加速请去掉 -v / MOX_DBG。"
+        );
     }
 }
 
@@ -144,14 +169,17 @@ macro_rules! dbg_log {
 /// 子进程路径参数上限（Linux PATH_MAX）。
 const MAX_PATH: usize = 4096;
 
-/// per-tracee exit 还原缓冲缓存：`(slot, 缓冲地址, self-exe 覆盖值, 缓冲容量)`。
+/// per-tracee exit 还原缓冲缓存：
+/// `(slot, 缓冲地址, self-exe 覆盖值, 缓冲容量, readlink 的 fd 号)`。
 /// enter 停写入、exit 停消费（见 [`Tracer::exit_bufs`] 文档）。
 ///
 /// `bufsiz` 取自调用方传入的缓冲容量（getcwd 的 size / readlink 的 bufsiz），
 /// 由 enter 停的 `slot+1` 寄存器读取。exit 停时该值可能已被返回值覆盖或
 /// 无法再可靠取得，故必须在 enter 缓存——还原写回按它 clamp，防止 guest
 /// 路径长于调用缓冲时多写 NUL 造成 1 字节越界（上游 5.5.0 同类修复）。
-type ExitBufEntry = (u8, u64, Option<String>, usize);
+/// `proc_fd`：readlink `/proc/<pid>/fd/<n>` 时记下 n，exit 停据此对返回
+/// 的宿主目标做脱敏（见 [`TranslateRules::desensitize_proc_fd_target`]）。
+type ExitBufEntry = (u8, u64, Option<String>, usize, Option<u32>);
 type ExitBufMap = std::cell::RefCell<std::collections::HashMap<libc::pid_t, ExitBufEntry>>;
 
 /// aarch64/asm-generic 系统调用号（generic syscall ABI）。
@@ -620,7 +648,7 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
         EXECVEAT => 322,
         STATX => 332,
         EXIT_GROUP => 231,
-        PRCTL => 157,             // prctl（x86_64）
+        PRCTL => 157, // prctl（x86_64）
         GETUID => 102,
         GETGID => 104,
         SETUID => 105,
@@ -682,15 +710,13 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         // AT_SYMLINK_NOFOLLOW）在运行时动态覆写为 false，见
         // handle_syscall_stop 的 flag_says_nofollow。
         OPENAT | NEWFSTATAT | MKDIRAT | MKNODAT | STATX | UTIMENSAT | FUTIMESAT | FCHMODAT
-        | FCHMODAT2 => {
-            SyscallPlan::rewrite(
-                Some(PathArg {
-                    slot: 1,
-                    dirfd_slot: Some(0),
-                }),
-                None,
-            )
-        }
+        | FCHMODAT2 => SyscallPlan::rewrite(
+            Some(PathArg {
+                slot: 1,
+                dirfd_slot: Some(0),
+            }),
+            None,
+        ),
         FACCESSAT | FACCESSAT2 => SyscallPlan::rewrite(
             Some(PathArg {
                 slot: 1,
@@ -1317,7 +1343,7 @@ pub struct Tracer {
     /// ——guest shell 里 exec 的程序读 self/exe 也能得到正确路径。
     /// RefCell：拦截方法全是 `&self`（单线程停循环内串行消费，无竞争）。
     initial_guest_prog: std::cell::RefCell<Option<String>>,
-    /// seccomp 加速器是否启用（env `MOX_SECCOMP=1` 时 `true`）。
+    /// seccomp 加速器是否启用（默认 `true`，`MOX_PROOT_SECCOMP=0` 时关闭）。
     ///
     /// 启用后：非拦截 syscall 经 `SECCOMP_RET_ALLOW` 零开销直通，仅拦截面
     /// 触发一次 `PTRACE_EVENT_SECCOMP` 入口停（见 [`crate::proot::seccomp`]）。
@@ -1895,6 +1921,23 @@ impl Tracer {
         None
     }
 
+    /// readlink(/at) 的被读路径是否为 `/proc/<pid>/fd/<n>`，命中返回 fd 号。
+    /// enter 停记下，并由 exit 停据此脱敏返回的目标（宿主真实 dentry）。
+    fn readlink_proc_fd(&self, pid: libc::pid_t, plan: &SyscallPlan, regs: &Regs) -> Option<u32> {
+        for slot in plan.args.iter().flatten() {
+            let addr = regs.arg(slot.slot as usize);
+            if addr == 0 {
+                continue;
+            }
+            if let Ok(s) = read_child_cstr(pid, addr) {
+                if let Some(fd) = TranslateRules::proc_fd_number(&s) {
+                    return Some(fd);
+                }
+            }
+        }
+        None
+    }
+
     /// exit 停止：getcwd/readlinkat/readlink 的返回缓冲是 guest 视角路径，
     /// 需 host→guest 反向还原后写回（对齐上游 detranslate_path）。
     ///
@@ -1913,14 +1956,15 @@ impl Tracer {
         // [Tracer::exit_bufs] 文档）；缓存缺失（单测直调等）时退回寄存器
         // 直取——slot>=1 的参数槽在两架构 exit 停均存活。
         let cached = self.exit_bufs.borrow_mut().remove(&pid);
-        let (addr, exe_override, bufsiz) = match cached {
-            Some((s, a, ov, cap)) if s == slot => (a, ov, cap),
+        let (addr, exe_override, bufsiz, proc_fd) = match cached {
+            Some((s, a, ov, cap, fd)) if s == slot => (a, ov, cap, fd),
             // 缓存缺失（单测直调）：从 exit 停仍存活的 slot+1 读容量；
             // getcwd 的 size 在 x0 之后的 x1，两架构 exit 停均未被覆盖。
             _ => (
                 regs.arg(slot as usize),
                 None,
                 regs.arg(slot as usize + 1) as usize,
+                None,
             ),
         };
         if addr == 0 {
@@ -1958,6 +2002,17 @@ impl Tracer {
         // 返回缓冲可能是任意链接目标（甚至相对路径/非路径文本），反推失败时
         // 必须原样放行，强制改写会破坏其语义。
         let is_getcwd = matches!(plan.op, Op::RestoreOnExit);
+        // readlink `/proc/<pid>/fd/<n>` 的返回目标是宿主真实 dentry：
+        // 反推失败时给中性占位，绝不把 /data/data/... 原样回显给 guest。
+        if let Some(fd) = proc_fd {
+            let guest = self.rules.desensitize_proc_fd_target(Path::new(&host), fd);
+            if guest == host {
+                return false;
+            }
+            let mut bytes = guest.into_bytes();
+            bytes.push(0);
+            return self.write_ret_buf(pid, addr, &bytes, regs, ret as u64, cap);
+        }
         let guest = match self.rules.host_to_guest(Path::new(&host)) {
             // 反推「成功」但结果与输入一模一样 = 根本没映射（命中根绑定
             // /mox-proot-root 之类时会出现），缓冲里仍是宿主绝对路径。
@@ -2278,7 +2333,7 @@ impl Tracer {
                 {
                     libc::_exit(126);
                 }
-                // seccomp 加速器（可选，env `MOX_SECCOMP=1` 门控）。
+                // seccomp 加速器（默认开启，`MOX_PROOT_SECCOMP=0` 关闭）。
                 // 引导顺序：TRACEME → **SIGSTOP 握手** → 装过滤器 → execve。
                 // 必须先 SIGSTOP 把控制权交还 tracer，让它在「装过滤器 +
                 // execve」之前设好 PTRACE_O_TRACESECCOMP——否则初始 execve
@@ -2692,7 +2747,7 @@ impl Tracer {
                 let event = (status >> 16) & 0xff;
                 match event {
                     libc::PTRACE_EVENT_SECCOMP => {
-                        // seccomp 入口停（仅 MOX_SECCOMP 模式出现）。等价于一次
+                        // seccomp 入口停（仅加速模式出现）。等价于一次
                         // syscall enter 停，但只发生在**拦截号**上；非拦截号已被
                         // SECCOMP_RET_ALLOW 直通，不会到这里。处理流程与双停模型
                         // 的 enter 停一致：做 enter 改写；按是否需要出口处理决定
@@ -2920,9 +2975,11 @@ impl Tracer {
                 // readlink bufsiz=slot2 / readlinkat bufsiz=slot3），enter
                 // 停此刻 arg 未被返回值覆盖，是唯一可靠读取时机。
                 let bufsiz = regs.arg(slot as usize + 1) as usize;
-                self.exit_bufs
-                    .borrow_mut()
-                    .insert(pid, (slot, regs.arg(slot as usize), exe_override, bufsiz));
+                let proc_fd = self.readlink_proc_fd(pid, &plan, &regs);
+                self.exit_bufs.borrow_mut().insert(
+                    pid,
+                    (slot, regs.arg(slot as usize), exe_override, bufsiz, proc_fd),
+                );
             }
             match plan.op {
                 Op::PassThrough | Op::RestoreOnExit | Op::FakeRootExit | Op::PrctlDynamic => {
@@ -3577,8 +3634,14 @@ mod tests {
         assert_eq!(sysnr::INOTIFY_ADD_WATCH, 27);
         assert_eq!(sysnr::name(sysnr::INOTIFY_ADD_WATCH), "inotify_add_watch");
         // rm_watch/init1 无路径，直通。
-        assert_eq!(syscall_plan_internal(sysnr::INOTIFY_RM_WATCH).op, Op::PassThrough);
-        assert_eq!(syscall_plan_internal(sysnr::INOTIFY_INIT1).op, Op::PassThrough);
+        assert_eq!(
+            syscall_plan_internal(sysnr::INOTIFY_RM_WATCH).op,
+            Op::PassThrough
+        );
+        assert_eq!(
+            syscall_plan_internal(sysnr::INOTIFY_INIT1).op,
+            Op::PassThrough
+        );
     }
 
     /// M4.1 补齐：openat2 与 openat 同构（路径槽 1 + dirfd 槽 0）。
@@ -3994,7 +4057,7 @@ mod tests {
         // 模拟 enter 停的缓存写入（handle_syscall_stop enter 分支）。
         t.exit_bufs
             .borrow_mut()
-            .insert(7, (0, 0xDEAD, None, 4096));
+            .insert(7, (0, 0xDEAD, None, 4096, None));
         // 模拟 exit 停寄存器：x0 = 返回值（长度），arg0 原指针已不可见。
         let mut regs = Regs::default();
         regs.set_ret(5);
@@ -4120,45 +4183,48 @@ mod tests {
         assert_eq!(t2.strip_host_rootfs_for_guest("/any/host/path"), "/");
     }
 
-    /// 加速开关只认精确值 "1"：其余取值/未设置一律不启用。
+    /// 新变量默认开启，仅精确 "0" 关闭；旧变量沿用「只认 1」语义；新名优先。
     /// 用纯函数覆盖各取值，不改进程级 env，避免与并行测试互相干扰。
     #[test]
-    fn seccomp_only_explicit_one_enables() {
-        assert!(seccomp_enabled_value(Some("1")));
-        for v in [
-            Some("0"),
-            Some(""),
-            Some("yes"),
-            Some("true"),
-            Some("2"),
-            Some("01"),
-            None,
-        ] {
+    fn seccomp_defaults_on_and_escape_hatch() {
+        assert!(seccomp_enabled_value(None, None), "默认必须开启加速");
+        assert!(seccomp_enabled_value(Some("1"), None));
+        assert!(!seccomp_enabled_value(Some("0"), None), "=0 必须关闭");
+        // 非法值按默认开启处理（告警由 report_seccomp_gate 负责）。
+        for v in [Some(""), Some("yes"), Some("true"), Some("2"), Some("01")] {
             assert!(
-                !seccomp_enabled_value(v),
-                "MOX_SECCOMP={:?} 不应算作开启加速",
+                seccomp_enabled_value(v, None),
+                "MOX_PROOT_SECCOMP={:?} 应按默认开启",
                 v
             );
         }
+        // 旧变量兼容：只认精确 "1"。
+        assert!(seccomp_enabled_value(None, Some("1")));
+        assert!(!seccomp_enabled_value(None, Some("0")));
+        assert!(!seccomp_enabled_value(None, Some("yes")));
+        // 新名优先于旧名。
+        assert!(!seccomp_enabled_value(Some("0"), Some("1")));
+        assert!(seccomp_enabled_value(Some("1"), Some("0")));
     }
 
-    /// seccomp 与诊断模式互斥：仅 MOX_SECCOMP=1 时启用，叠加 -v / MOX_DBG 让位。
-    /// 同时钉死 A1 端到端：显式 "0" 必须能关掉加速（旧 is_some() 关不掉）。
+    /// seccomp 默认开启，叠加 -v / MOX_DBG 诊断模式让位；=0 逃生开关生效。
     #[test]
     fn seccomp_active_honours_diag_mode() {
         static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _g = L.lock().unwrap_or_else(|e| e.into_inner());
         let old_dbg = std::env::var_os("MOX_DBG");
-        let old_sec = std::env::var_os("MOX_SECCOMP");
+        let old_sec = std::env::var_os(SECCOMP_ENV);
+        let old_legacy = std::env::var_os(LEGACY_SECCOMP_ENV);
         let old_v = diag_enabled();
         std::env::remove_var("MOX_DBG");
         set_verbose(0);
-        std::env::set_var("MOX_SECCOMP", "1");
-        assert!(seccomp_active());
-        // A1 端到端：显式关闭必须真的关掉。
-        std::env::set_var("MOX_SECCOMP", "0");
-        assert!(!seccomp_active(), "MOX_SECCOMP=0 必须关闭加速");
-        std::env::set_var("MOX_SECCOMP", "1");
+        std::env::remove_var(SECCOMP_ENV);
+        std::env::remove_var(LEGACY_SECCOMP_ENV);
+        assert!(seccomp_active(), "默认必须开启加速");
+        // 逃生开关：显式 "0" 必须真关掉。
+        std::env::set_var(SECCOMP_ENV, "0");
+        assert!(!seccomp_active(), "MOX_PROOT_SECCOMP=0 必须关闭加速");
+        std::env::set_var(SECCOMP_ENV, "1");
         set_verbose(1);
         assert!(!seccomp_active(), "诊断模式必须让位");
         set_verbose(0);
@@ -4170,8 +4236,12 @@ mod tests {
             None => std::env::remove_var("MOX_DBG"),
         }
         match old_sec {
-            Some(v) => std::env::set_var("MOX_SECCOMP", v),
-            None => std::env::remove_var("MOX_SECCOMP"),
+            Some(v) => std::env::set_var(SECCOMP_ENV, v),
+            None => std::env::remove_var(SECCOMP_ENV),
+        }
+        match old_legacy {
+            Some(v) => std::env::set_var(LEGACY_SECCOMP_ENV, v),
+            None => std::env::remove_var(LEGACY_SECCOMP_ENV),
         }
     }
 }

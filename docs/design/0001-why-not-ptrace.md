@@ -35,15 +35,16 @@ The design has three layers:
 - **Correctness layer (ptrace).** Every syscall whose semantics we change is
   stopped on entry (and, where results contain paths, on exit). Path arguments
   are translated, identity syscalls are faked, and result buffers are restored.
-  This layer is the source of truth; it works on every kernel we support and is
-  the default (`MOX_SECCOMP` unset).
+  This layer is the source of truth and still works on every kernel we support.
+  It is selected when the accelerator is disabled (`MOX_PROOT_SECCOMP=0`).
 - **Acceleration layer (seccomp `RET_TRACE`).** A small cBPF filter tags only
   the intercepted syscall numbers with `RET_TRACE` and allows everything else.
   Typical workloads issue far more allowed syscalls than intercepted ones, so
   the two ptrace stops per syscall collapse to one stop for the small set that
-  matters. It is opt-in and fails loud: if the filter cannot be installed, the
-  child exits with a distinct code and the tracer reports an error rather than
-  silently running with no translation.
+  matters. It is on by default and fails loud: if the filter cannot be
+  installed, the child exits with a distinct code and the tracer reports an
+  error rather than silently running with no translation. Set
+  `MOX_PROOT_SECCOMP=0` to opt out.
 - **Capability layer (probes, not assumptions).** Landlock ABI level, seccomp
   notification support, SUD availability, user namespaces and IPv6/CLAT are
   probed at runtime. The engine reports what is guaranteed versus what is not

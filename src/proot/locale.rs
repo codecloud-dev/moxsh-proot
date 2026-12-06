@@ -88,6 +88,7 @@ pub fn write_default_env_file(rootfs: &Path) -> ProotResult<bool> {
         fs::create_dir_all(parent)?;
     }
     fs::write(&path, DEFAULT_ENV_FILE)?;
+    crate::proot::restrict_to_owner(&path);
     Ok(true)
 }
 

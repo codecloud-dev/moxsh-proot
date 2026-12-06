@@ -132,7 +132,9 @@ pub unsafe extern "C" fn mox_proot_install(
             }
             // 非预置 id：按自定义 rootfs 处理（cache_tar 必填）。
             Err(_) => match read_opt_cstr(cache_tar) {
-                Some(tar) => mgr.install_custom(&id, std::path::Path::new(&tar), None, &mut progress),
+                Some(tar) => {
+                    mgr.install_custom(&id, std::path::Path::new(&tar), None, &mut progress)
+                }
                 None => return proot::ProotError::DownloadRequired(id).to_code(),
             },
         };
@@ -145,13 +147,22 @@ pub unsafe extern "C" fn mox_proot_install(
 /// # Safety
 /// `id`/`mox_proot_root` 必须指向合法 NUL 结尾 UTF-8 字符串。
 #[no_mangle]
-pub unsafe extern "C" fn mox_proot_remove(id: *const c_char, mox_proot_root: *const c_char) -> c_int {
+pub unsafe extern "C" fn mox_proot_remove(
+    id: *const c_char,
+    mox_proot_root: *const c_char,
+) -> c_int {
     // P3 panic 屏障：C-ABI 入口禁止 unwind（extern "C" 边界 unwind 是 UB/abort），
     // 异常折叠为 -99（MOX_ERR_PANIC）。
-    ffi_guard_ex(move || unsafe { mox_proot_remove_impl(id, mox_proot_root) }, MOX_ERR_PANIC)
+    ffi_guard_ex(
+        move || unsafe { mox_proot_remove_impl(id, mox_proot_root) },
+        MOX_ERR_PANIC,
+    )
 }
 
-unsafe extern "C" fn mox_proot_remove_impl(id: *const c_char, mox_proot_root: *const c_char) -> c_int {
+unsafe extern "C" fn mox_proot_remove_impl(
+    id: *const c_char,
+    mox_proot_root: *const c_char,
+) -> c_int {
     // SAFETY：FFI thin wrapper——契约见函数 # Safety 文档；整体即不安全上下文。
     unsafe {
         let (Some(id), Some(root)) = (read_opt_cstr(id), read_opt_cstr(mox_proot_root)) else {
@@ -178,7 +189,10 @@ pub unsafe extern "C" fn mox_proot_login(
 ) -> c_int {
     // P3 panic 屏障：C-ABI 入口禁止 unwind（extern "C" 边界 unwind 是 UB/abort），
     // 异常折叠为 -99（MOX_ERR_PANIC）。
-    ffi_guard_ex(move || unsafe { mox_proot_login_impl(id, mox_proot_root, out_buf, cap) }, MOX_ERR_PANIC)
+    ffi_guard_ex(
+        move || unsafe { mox_proot_login_impl(id, mox_proot_root, out_buf, cap) },
+        MOX_ERR_PANIC,
+    )
 }
 
 unsafe extern "C" fn mox_proot_login_impl(
@@ -211,7 +225,10 @@ pub unsafe extern "C" fn mox_proot_list_installed(
 ) -> c_int {
     // P3 panic 屏障：C-ABI 入口禁止 unwind（extern "C" 边界 unwind 是 UB/abort），
     // 异常折叠为 -99（MOX_ERR_PANIC）。
-    ffi_guard_ex(move || unsafe { mox_proot_list_installed_impl(mox_proot_root, out_buf, cap) }, MOX_ERR_PANIC)
+    ffi_guard_ex(
+        move || unsafe { mox_proot_list_installed_impl(mox_proot_root, out_buf, cap) },
+        MOX_ERR_PANIC,
+    )
 }
 
 unsafe extern "C" fn mox_proot_list_installed_impl(
@@ -224,10 +241,11 @@ unsafe extern "C" fn mox_proot_list_installed_impl(
         let Some(root) = read_opt_cstr(mox_proot_root) else {
             return -1;
         };
-        let list = match proot::distro::DistroManager::new(std::path::Path::new(&root)).list_installed() {
-            Ok(l) => l,
-            Err(e) => return e.to_code(),
-        };
+        let list =
+            match proot::distro::DistroManager::new(std::path::Path::new(&root)).list_installed() {
+                Ok(l) => l,
+                Err(e) => return e.to_code(),
+            };
         let text: String = list
             .iter()
             .map(|d| format!("{}|{}|{}\n", d.id, d.initialized as u8, d.rootfs.display()))
@@ -248,7 +266,10 @@ pub unsafe extern "C" fn mox_proot_backup(
 ) -> c_int {
     // P3 panic 屏障：C-ABI 入口禁止 unwind（extern "C" 边界 unwind 是 UB/abort），
     // 异常折叠为 -99（MOX_ERR_PANIC）。
-    ffi_guard_ex(move || unsafe { mox_proot_backup_impl(id, mox_proot_root, out_tar) }, MOX_ERR_PANIC)
+    ffi_guard_ex(
+        move || unsafe { mox_proot_backup_impl(id, mox_proot_root, out_tar) },
+        MOX_ERR_PANIC,
+    )
 }
 
 unsafe extern "C" fn mox_proot_backup_impl(

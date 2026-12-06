@@ -4,6 +4,44 @@
 
 本文件记录**显著的**用户可见变更。琐碎的排版、内部重构、CI 微调不单独列条目；完整逐笔记录请看 [提交历史](../../commits/main) 与 [Releases](../../releases)。
 
+## [0.10.0] - 2026-12-06
+
+> 破坏性变更集中在此版本：版本号从 0.9.4 跳到 0.10.0。此后小更新每次 +0.001。
+
+### 变更
+
+- **seccomp 加速器默认开启**：默认走 `SECCOMP_RET_TRACE` 单停加速路径；
+  `MOX_PROOT_SECCOMP=0`（或 `--no-seccomp`）为逃生开关，回落到既有
+  `PTRACE_SYSCALL` 双停路径。旧变量 `MOX_SECCOMP` 仅兼容 `=1`，已弃用。
+  `-v` / `MOX_DBG` 诊断模式仍自动让位并打印提示；安装失败依旧 fail-loud。
+- **keyId 轮换机制**：`crypto` 新增 `VerifyKeyRing`（`add` → `activate` →
+  `retire` 三步轮换），授权签名支持 `sig <keyId> <base64>`；未知或已撤下的
+  keyId 直接拒绝，不回落当前键。未带 keyId 的历史签名按当前键验签。
+
+### 新增
+
+- **/proc/self/fd 目标脱敏**：readlink `/proc/<pid>/fd/<n>` 返回的宿主真实
+  dentry 若无法反推为 guest 路径，不再原样回显，改给中性的 `/dev/fd/<n>`；
+  `binding_hit` 与正向翻译统一为最长前缀判定，结构化 trace 不再记错命中项。
+- **依赖策略门**：新增 `deny.toml`（许可证 / 来源 / yank 策略）与 CI 的
+  `cargo deny check --all-features --locked`，与精确钉死的 `Cargo.lock` 配套。
+
+### 修复
+
+- **凭据与配置文件权限统一 0o600**：设备身份、授权缓存、设备码/令牌、用户
+  `config.toml`、网络探测缓存与容器 env 文件落盘后统一收紧为仅拥有者可读写，
+  走同一入口；新增权限位回归测试。
+- **发布矩阵并行度显式化**：引擎发布矩阵六个架构全部并行（`max-parallel: 6`），
+  单个失败不取消其它构建，缩短发布窗口。
+
+### 核验
+
+- 密钥扫描脚本 `.github/scripts/check_secrets.py` 已在仓库并接入 `secret-scan`
+  CI，本次实跑自检（13 条规则）与全仓扫描均通过。
+- `docs/roadmap.md` 版本表中 0.3.0 配方系统状态与实现一致（引擎已实现、TUI
+  入口已接通、含四个一键服务模板），无需改动。
+- 私有漏洞报告已通过仓库专用 API 确认处于开启状态。
+
 ## [0.9.4] - 2026-12-03
 
 ### 修复
@@ -34,8 +72,8 @@
 - **端口转发助手**：`net forward <服务名|端口>`、`--list`、`--plan`。PRoot 共享宿主网络
   栈、容器端口直接可见，故助手做端口探测 + 手机本地访问地址 + 常见服务预设
   （VNC/noVNC/SSH/HTTP/Jupyter），并提示特权端口风险。
-- **seccomp 显式开关**：`--seccomp` / `--no-seccomp` 等价于设置/清除 `MOX_SECCOMP`，
-  不必再记环境变量。默认仍关闭（行为变更高风险，诊断模式 `-v` 下自动让位）。
+- **seccomp 显式开关**：`--seccomp` / `--no-seccomp` 等价于设置环境变量；默认仍关闭
+  的历史行为已在 0.10.0 改为默认开启，逃生开关为 `--no-seccomp`。
 
 ### 修复
 
@@ -47,7 +85,7 @@
 - **源码注释版本号**：「对齐上游 6.x」统一改为「proot-me（v5.5.0 / master）」，
   与实际发布线一致。
 - **/proc/self/fd 脱敏测试固化**：readlink 返回缓冲本就经 `handle_exit_restore` 的
-  host→guest 反推脱敏，补回归测试防止后续回退（文心审计项核实后确认代码已覆盖）。
+  host→guest 反推脱敏；反推失败时的宿主路径泄漏已在 0.10.0 补中性占位兜底。
 
 ## [0.9.2] - 2026-11-19
 

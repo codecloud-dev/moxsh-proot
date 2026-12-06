@@ -76,7 +76,11 @@ pub fn build(probe: &ProbeResult, landlock_abi: i32) -> (Vec<Guarantee>, Vec<Gua
             "内核未启用 Landlock，fd 作用域仅靠路径隔离".into()
         },
     };
-    if has_ll { yes.push(g_fd) } else { no.push(g_fd) }
+    if has_ll {
+        yes.push(g_fd)
+    } else {
+        no.push(g_fd)
+    }
 
     let g_ipc = Guarantee {
         name: "ipc_scope",
@@ -84,10 +88,17 @@ pub fn build(probe: &ProbeResult, landlock_abi: i32) -> (Vec<Guarantee>, Vec<Gua
         basis: if landlock_abi >= 6 {
             "Landlock ABI >= 6 支持信号与抽象 socket 作用域".into()
         } else {
-            format!("Landlock ABI {} < 6，无法限制跨域信号/抽象 socket", landlock_abi)
+            format!(
+                "Landlock ABI {} < 6，无法限制跨域信号/抽象 socket",
+                landlock_abi
+            )
         },
     };
-    if landlock_abi >= 6 { yes.push(g_ipc) } else { no.push(g_ipc) }
+    if landlock_abi >= 6 {
+        yes.push(g_ipc)
+    } else {
+        no.push(g_ipc)
+    }
 
     let g_ns = Guarantee {
         name: "namespace_denied",
@@ -98,17 +109,22 @@ pub fn build(probe: &ProbeResult, landlock_abi: i32) -> (Vec<Guarantee>, Vec<Gua
             "无 ABI12 命名空间规则，依赖路径隔离".into()
         },
     };
-    if landlock_abi >= 12 { yes.push(g_ns) } else { no.push(g_ns) }
+    if landlock_abi >= 12 {
+        yes.push(g_ns)
+    } else {
+        no.push(g_ns)
+    }
 
     let g_dns = Guarantee {
         name: "dns_dual_stack",
         holds: probe.v4_ok || probe.v6_ok || probe.clat,
-        basis: format!(
-            "v4={} v6={} clat={}",
-            probe.v4_ok, probe.v6_ok, probe.clat
-        ),
+        basis: format!("v4={} v6={} clat={}", probe.v4_ok, probe.v6_ok, probe.clat),
     };
-    if g_dns.holds { yes.push(g_dns) } else { no.push(g_dns) }
+    if g_dns.holds {
+        yes.push(g_dns)
+    } else {
+        no.push(g_dns)
+    }
 
     // io_uring 禁用与跨进程 fd/内存访问的默认拒绝，判定逻辑已在 policy 模块
     // 定义并单测，但运行时拦截需真实 tracee 端到端验证——如实放进 not_guaranteed，
@@ -127,12 +143,7 @@ pub fn render(probe: &ProbeResult, landlock_abi: i32) -> String {
     let (yes, no) = build(probe, landlock_abi);
     let codes: Vec<String> = errors::ALL
         .iter()
-        .map(|c| {
-            format!(
-                "{{\"id\":\"{}\",\"errno\":{}}}",
-                c.id, c.errno
-            )
-        })
+        .map(|c| format!("{{\"id\":\"{}\",\"errno\":{}}}", c.id, c.errno))
         .collect();
     format!(
         "{{\"schema\":1,\"guaranteed\":{},\"not_guaranteed\":{},\"probes\":{{\"landlock_abi\":{},\"v4_ok\":{},\"v6_ok\":{},\"clat\":{},\"kernel_release\":\"{}\",\"fingerprint\":\"{}\"}},\"error_codes\":[{}]}}",
@@ -162,7 +173,10 @@ pub fn render_text(probe: &ProbeResult, landlock_abi: i32) -> String {
             out.push_str(&format!("  - {}: {}\n", g.name, g.basis));
         }
     }
-    out.push_str(&format!("\n机器可读：加 --json；错误码契约共 {} 条。\n", errors::ALL.len()));
+    out.push_str(&format!(
+        "\n机器可读：加 --json；错误码契约共 {} 条。\n",
+        errors::ALL.len()
+    ));
     out
 }
 
@@ -171,10 +185,12 @@ pub fn render_text(probe: &ProbeResult, landlock_abi: i32) -> String {
 pub fn probe_landlock_abi() -> i32 {
     #[cfg(target_os = "linux")]
     {
-        let r = unsafe {
-            libc::syscall(444, std::ptr::null::<libc::c_void>(), 0usize, 1u32)
-        };
-        if r < 0 { -1 } else { r as i32 }
+        let r = unsafe { libc::syscall(444, std::ptr::null::<libc::c_void>(), 0usize, 1u32) };
+        if r < 0 {
+            -1
+        } else {
+            r as i32
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -211,7 +227,11 @@ mod tests {
         let (yes, no) = build(&probe(), 12);
         for name in ["fd_scope", "ipc_scope", "namespace_denied"] {
             assert!(yes.iter().any(|g| g.name == name), "{} 应成立", name);
-            assert!(!no.iter().any(|g| g.name == name), "{} 不应在不保证列表", name);
+            assert!(
+                !no.iter().any(|g| g.name == name),
+                "{} 不应在不保证列表",
+                name
+            );
         }
         // 运行时 syscall 策略是独立维度，不随 Landlock ABI 变化，始终如实标注待验证。
         assert!(no.iter().any(|g| g.name == "syscall_policy_runtime"));

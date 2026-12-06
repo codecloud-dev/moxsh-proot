@@ -40,9 +40,8 @@ fn proot_engine_e2e() {
     {
         let rules = TranslateRules::new(Path::new("/"));
         let t = Tracer::new(rules);
-        let child =
-            Tracer::spawn_traced(&["/bin/sh", "-c", "echo pipeline-ok | cat > /dev/null"])
-                .expect("spawn");
+        let child = Tracer::spawn_traced(&["/bin/sh", "-c", "echo pipeline-ok | cat > /dev/null"])
+            .expect("spawn");
         let code = t.run(child).expect("run");
         assert_eq!(code, 0, "管道多进程树应完整跑完");
     }
@@ -56,7 +55,8 @@ fn proot_engine_e2e() {
     //   b) 对照组（不开 fake root）：同一命令真的降权 → 输出 1000。
     // 对照组证明本用例在伪装失效时必然失败，不是装饰品。
     {
-        let dir = std::env::temp_dir().join(format!("mox-proot-it-fakeroot-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("mox-proot-it-fakeroot-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("mkdir");
         let out = dir.join("uid.txt");
@@ -67,12 +67,18 @@ fn proot_engine_e2e() {
         rules.set_fake_root(true);
         let t = Tracer::new(rules);
         // rootfs="/" 下路径直通；身份类 syscall 被阉割/伪装。
-        let child = Tracer::spawn_traced(&["/bin/sh", "-c", &format!("{} > {}", cmd, out.display())])
-            .expect("spawn");
+        let child =
+            Tracer::spawn_traced(&["/bin/sh", "-c", &format!("{} > {}", cmd, out.display())])
+                .expect("spawn");
         let code = t.run(child).expect("run");
         assert_eq!(code, 0);
         let uid = fs::read_to_string(&out).expect("读 uid 文件");
-        assert_eq!(uid.trim(), "0", "fake root 下 id -u 应为 0，实得 {:?}", uid.trim());
+        assert_eq!(
+            uid.trim(),
+            "0",
+            "fake root 下 id -u 应为 0，实得 {:?}",
+            uid.trim()
+        );
 
         // 对照组：不开 fake root → setpriv 真实降权生效 → 1000。
         // 环境探测：测试进程无权降权时（GitHub runner 容器无 CAP_SETUID
@@ -94,8 +100,9 @@ fn proot_engine_e2e() {
             let out2 = dir.join("uid-ctrl.txt");
             let rules = TranslateRules::new(Path::new("/"));
             let t = Tracer::new(rules);
-            let child = Tracer::spawn_traced(&["/bin/sh", "-c", &format!("{} > {}", cmd, out2.display())])
-                .expect("spawn");
+            let child =
+                Tracer::spawn_traced(&["/bin/sh", "-c", &format!("{} > {}", cmd, out2.display())])
+                    .expect("spawn");
             let code = t.run(child).expect("run");
             assert_eq!(code, 0);
             let uid2 = fs::read_to_string(&out2).expect("读对照组 uid 文件");
@@ -113,8 +120,10 @@ fn proot_engine_e2e() {
 
     // ---- 用例 4：绑定路径翻译（guest 视角读写落到 host 目标）----
     {
-        let guest_dir = std::env::temp_dir().join(format!("mox-proot-it-bind-{}", std::process::id()));
-        let host_dir = std::env::temp_dir().join(format!("mox-proot-it-host-{}", std::process::id()));
+        let guest_dir =
+            std::env::temp_dir().join(format!("mox-proot-it-bind-{}", std::process::id()));
+        let host_dir =
+            std::env::temp_dir().join(format!("mox-proot-it-host-{}", std::process::id()));
         let _ = fs::remove_dir_all(&guest_dir);
         let _ = fs::remove_dir_all(&host_dir);
         fs::create_dir_all(&guest_dir).expect("mkdir guest");
@@ -122,10 +131,7 @@ fn proot_engine_e2e() {
 
         let mut rules = TranslateRules::new(Path::new("/"));
         // guest /mox-proot-it-bind → host /mox-proot-it-host（isolate 绑定）。
-        rules.add_binding(
-            guest_dir.to_str().unwrap(),
-            host_dir.to_str().unwrap(),
-        );
+        rules.add_binding(guest_dir.to_str().unwrap(), host_dir.to_str().unwrap());
         let t = Tracer::new(rules);
 
         let probe = guest_dir.join("probe.txt");
@@ -151,7 +157,8 @@ fn proot_engine_e2e() {
 
     // ---- 用例 5：execve 路径翻译（rootfs 内可执行文件）----
     {
-        let rootfs = std::env::temp_dir().join(format!("mox-proot-it-rootfs-{}", std::process::id()));
+        let rootfs =
+            std::env::temp_dir().join(format!("mox-proot-it-rootfs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&rootfs);
         let tool = rootfs.join("tool");
         fs::create_dir_all(&tool).expect("mkdir tool");
@@ -180,7 +187,11 @@ fn proot_engine_e2e() {
         let code = t.run(child).expect("run");
         // 不苛求 3（shebang 解释器链在真机由 bootstrap 提供完整 rootfs），
         // 只验证引擎不挂死、有确定退出码。
-        assert!(code == 3 || code == 127, "execve 翻译链路应给出确定退出码，实得 {}", code);
+        assert!(
+            code == 3 || code == 127,
+            "execve 翻译链路应给出确定退出码，实得 {}",
+            code
+        );
         let _ = fs::remove_dir_all(&rootfs);
     }
 
@@ -195,8 +206,10 @@ fn proot_engine_e2e() {
     //    输出用**绑定目录之外的绝对路径**：dash 的相对重定向按字面路径
     //    交内核解析，会落到真实 cwd（host 目录），与断言无关故绕开。
     {
-        let guest_dir = std::env::temp_dir().join(format!("mox-proot-it-cwd-g-{}", std::process::id()));
-        let host_dir = std::env::temp_dir().join(format!("mox-proot-it-cwd-h-{}", std::process::id()));
+        let guest_dir =
+            std::env::temp_dir().join(format!("mox-proot-it-cwd-g-{}", std::process::id()));
+        let host_dir =
+            std::env::temp_dir().join(format!("mox-proot-it-cwd-h-{}", std::process::id()));
         let _ = fs::remove_dir_all(&guest_dir);
         let _ = fs::remove_dir_all(&host_dir);
         fs::create_dir_all(&guest_dir).expect("mkdir guest");
@@ -208,7 +221,8 @@ fn proot_engine_e2e() {
         rules.add_binding(guest_dir.to_str().unwrap(), host_dir.to_str().unwrap());
         let t = Tracer::new(rules);
 
-        let out_file = std::env::temp_dir().join(format!("mox-proot-it-cwd-out-{}", std::process::id()));
+        let out_file =
+            std::env::temp_dir().join(format!("mox-proot-it-cwd-out-{}", std::process::id()));
         let _ = fs::remove_file(&out_file);
         let child = Tracer::spawn_traced(&[
             "/bin/sh",
@@ -289,8 +303,8 @@ fn proot_engine_e2e() {
         // 绝对路径调用（绕开 PATH/shim 链，保证 exec 链确定性）；
         // 环境无 python3 时跳过（CI 镜像必装，本地沙箱亦有）。
         if Path::new("/usr/bin/python3").exists() {
-            let py_out =
-                std::env::temp_dir().join(format!("mox-proot-it-selfexe-py-{}", std::process::id()));
+            let py_out = std::env::temp_dir()
+                .join(format!("mox-proot-it-selfexe-py-{}", std::process::id()));
             let _ = fs::remove_file(&py_out);
             let rules = TranslateRules::new(Path::new("/"));
             let t = Tracer::new(rules);
@@ -316,7 +330,7 @@ fn proot_engine_e2e() {
         }
     }
 
-    // ---- seccomp 加速器回归（MOX_SECCOMP=1，SIGSTOP 引导握手）----
+    // ---- seccomp 加速器回归（默认开启，SIGSTOP 引导握手）----
     // 复用上面核心场景，验证「非拦截 syscall 经 SECCOMP_RET_ALLOW 零开销
     // 直通 + 拦截面触发 PTRACE_EVENT_SECCOMP 入口停」模型在真实多进程树下
     // 不挂死、翻译不失效。关键防线：初始 execve 在 tracer 设好
@@ -324,7 +338,7 @@ fn proot_engine_e2e() {
     // 握手（src/proot/ptrace.rs run 循环）正是堵这个洞。本 fn 内串行执行，
     // env 切换无线程竞争。
     {
-        std::env::set_var("MOX_SECCOMP", "1");
+        std::env::set_var("MOX_PROOT_SECCOMP", "1");
 
         // 退出码透传（单进程）。
         {
@@ -346,8 +360,8 @@ fn proot_engine_e2e() {
 
         // /proc/self/exe 还原（运行期动态 exec 链路在 seccomp 模式下仍不穿帮）。
         {
-            let out_file =
-                std::env::temp_dir().join(format!("mox-proot-it-selfexe-sec-{}", std::process::id()));
+            let out_file = std::env::temp_dir()
+                .join(format!("mox-proot-it-selfexe-sec-{}", std::process::id()));
             let _ = fs::remove_file(&out_file);
             let rules = TranslateRules::new(Path::new("/"));
             let t = Tracer::new(rules);
@@ -379,8 +393,8 @@ fn proot_engine_e2e() {
             fs::create_dir_all(&guest_dir).expect("mkdir guest");
             fs::create_dir_all(&host_dir).expect("mkdir host");
             fs::write(host_dir.join("marker"), "HOST\n").expect("write marker");
-            let out_file =
-                std::env::temp_dir().join(format!("mox-proot-it-cwd-out-sec-{}", std::process::id()));
+            let out_file = std::env::temp_dir()
+                .join(format!("mox-proot-it-cwd-out-sec-{}", std::process::id()));
             let _ = fs::remove_file(&out_file);
 
             let mut rules = TranslateRules::new(Path::new("/"));
@@ -399,7 +413,11 @@ fn proot_engine_e2e() {
             assert_eq!(t.run(child).expect("run"), 0, "seccomp: chdir/getcwd 用例");
             let out = fs::read_to_string(&out_file).expect("读输出");
             let mut lines = out.lines();
-            assert_eq!(lines.next(), Some("HOST"), "seccomp: chdir 应翻成 host 路径");
+            assert_eq!(
+                lines.next(),
+                Some("HOST"),
+                "seccomp: chdir 应翻成 host 路径"
+            );
             assert_eq!(
                 lines.next(),
                 Some(guest_dir.to_str().unwrap()),
@@ -411,7 +429,7 @@ fn proot_engine_e2e() {
             let _ = fs::remove_file(&out_file);
         }
 
-        std::env::remove_var("MOX_SECCOMP");
+        std::env::remove_var("MOX_PROOT_SECCOMP");
     }
 
     unsafe { libc::alarm(0) };

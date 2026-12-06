@@ -159,9 +159,9 @@ pub fn run_native(args: &[String]) -> i32 {
         .iter()
         .take_while(|a| a.as_str() != "--")
         .any(|a| a.as_str() == "--dry-run");
-    // --seccomp / --no-seccomp：显式开关加速器，等价于设置/清除 MOX_SECCOMP。
-    // 只认 `--` 之前的标志，容器命令绝不吞标志。默认仍关闭（不擅自改默认，
-    // 行为变更高风险：诊断模式 -v 会 SIGABRT、部分内核装不上会 _exit(124)）。
+    // --seccomp / --no-seccomp：显式开关加速器，等价于设置 MOX_PROOT_SECCOMP。
+    // 只认 `--` 之前的标志，容器命令绝不吞标志。默认开启；逃生开关是
+    // `--no-seccomp`（等价于 MOX_PROOT_SECCOMP=0），诊断模式 -v 下自动让位。
     let pre_delim = args.iter().take_while(|a| a.as_str() != "--");
     let want_seccomp = pre_delim.clone().any(|a| a.as_str() == "--seccomp");
     let no_seccomp = args
@@ -171,9 +171,9 @@ pub fn run_native(args: &[String]) -> i32 {
     if want_seccomp || no_seccomp {
         // 二者同时给出时以 --no-seccomp 为准（显式关闭优先，更安全）。
         if no_seccomp {
-            std::env::remove_var("MOX_SECCOMP");
+            std::env::set_var("MOX_PROOT_SECCOMP", "0");
         } else {
-            std::env::set_var("MOX_SECCOMP", "1");
+            std::env::set_var("MOX_PROOT_SECCOMP", "1");
         }
     }
     // 剥离 dry-run 与 seccomp 专用标志后才是引擎参数。
@@ -303,7 +303,7 @@ fn strip_stale_proot_env(env: &[String]) -> (Vec<String>, Vec<String>) {
 pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &[String]) -> i32 {
     // 诊断开关必须在 `Tracer::new` / `spawn` **之前**落地：
     // 旧实现放在 spawn 之后，`Tracer::new` 里 `seccomp_active()` 读到的
-    // `diag_enabled()` 还是 false，于是 `-v` 与 `MOX_SECCOMP=1` 叠加时
+    // `diag_enabled()` 还是 false，于是 `-v` 与 seccomp 加速叠加时
     // tracer 侧开了 seccomp、子进程侧也装了过滤器，但诊断日志走双停路径，
     // 状态机交错导致 SIGABRT。提前设置后 seccomp_active() 两侧一致地让位。
     crate::proot::ptrace::set_verbose(config.verbose);
@@ -342,14 +342,22 @@ pub fn run_config(config: &crate::proot::ProotConfig, command: &[String], env: &
     ) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("mox-proot: 启动失败 [{}]: {}", crate::proot::errors::code_for(&e).id, e);
+            eprintln!(
+                "mox-proot: 启动失败 [{}]: {}",
+                crate::proot::errors::code_for(&e).id,
+                e
+            );
             return 126;
         }
     };
     let result = match tracer.run(child) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("mox-proot: 引擎错误 [{}]: {}", crate::proot::errors::code_for(&e).id, e);
+            eprintln!(
+                "mox-proot: 引擎错误 [{}]: {}",
+                crate::proot::errors::code_for(&e).id,
+                e
+            );
             125
         }
     };
@@ -818,8 +826,8 @@ fn print_usage(w: &mut dyn std::io::Write) {
            -w, --cwd <dir>      初始工作目录\n\
            -e, --env <K=V>      注入环境变量（给了则清空继承环境）\n\
            --dry-run            只打印执行计划，不真启动（rootfs 可不存在）\n\
-           --seccomp            显式开启 seccomp 加速器（默认关；-v 下自动让位）\n\
-           --no-seccomp         显式关闭加速器（覆盖 MOX_SECCOMP=1）\n\
+           --seccomp            显式开启 seccomp 加速器（默认开启）\n\
+           --no-seccomp         关闭加速器（等价于 MOX_PROOT_SECCOMP=0；-v 下自动让位）\n\
            --probe              只跑网络探测（三路 + 缓存），人话 + JSON\n\
            --probe --refresh    跳过缓存强制重探；--probe --json 只输出 JSON\n\
            --security-report    安全能力契约报告；加 --json 只输出机读 JSON\n\
@@ -1989,11 +1997,14 @@ fn cmd_wizard(args: &[&str]) -> String {
             let _ = std::fs::create_dir_all(parent);
         }
         match std::fs::write(&cfg_path, &new_text) {
-            Ok(()) => out.push_str(&format!(
-                "① 数据根目录：{}（已写入 {}）\n",
-                target_disp,
-                cfg_path.display()
-            )),
+            Ok(()) => {
+                crate::proot::restrict_to_owner(&cfg_path);
+                out.push_str(&format!(
+                    "① 数据根目录：{}（已写入 {}）\n",
+                    target_disp,
+                    cfg_path.display()
+                ));
+            }
             Err(e) => out.push_str(&format!(
                 "① 警告：配置写入失败（{}），数据根仍为 {}\n",
                 e,
@@ -3396,14 +3407,13 @@ mod launch_tests {
         let _g = L.lock().unwrap_or_else(|e| e.into_inner());
         let old_v = crate::proot::ptrace::diag_enabled();
         let old_dbg = std::env::var_os("MOX_DBG");
-        let old_sec = std::env::var_os("MOX_SECCOMP");
-        std::env::set_var("MOX_SECCOMP", "1");
+        let old_sec = std::env::var_os("MOX_PROOT_SECCOMP");
+        let old_legacy = std::env::var_os("MOX_SECCOMP");
+        std::env::remove_var("MOX_SECCOMP");
+        std::env::remove_var("MOX_PROOT_SECCOMP");
         std::env::remove_var("MOX_DBG");
         crate::proot::ptrace::set_verbose(0);
-        assert!(
-            crate::proot::ptrace::seccomp_active(),
-            "仅 seccomp 时应启用"
-        );
+        assert!(crate::proot::ptrace::seccomp_active(), "默认应启用 seccomp");
         crate::proot::ptrace::set_verbose(1);
         assert!(
             !crate::proot::ptrace::seccomp_active(),
@@ -3416,6 +3426,10 @@ mod launch_tests {
             None => std::env::remove_var("MOX_DBG"),
         }
         match old_sec {
+            Some(v) => std::env::set_var("MOX_PROOT_SECCOMP", v),
+            None => std::env::remove_var("MOX_PROOT_SECCOMP"),
+        }
+        match old_legacy {
             Some(v) => std::env::set_var("MOX_SECCOMP", v),
             None => std::env::remove_var("MOX_SECCOMP"),
         }

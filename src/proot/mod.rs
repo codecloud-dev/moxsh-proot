@@ -42,20 +42,20 @@ pub mod device_claim;
 pub mod device_code;
 pub mod distro;
 pub mod doctor;
+pub mod elf;
 /// 稳定错误码契约：文本 CLI 与 trace 共用的 `MOX_E0xx` + errno。
 pub mod errors;
-pub mod elf;
 pub mod fan;
 pub mod launcher;
 pub mod links;
 pub mod locale;
 pub mod net;
+/// 语义色板 / Design Tokens：CLI ANSI 与 TUI ratatui 共用一份色值定义。
+pub mod palette;
 /// 路径语义补全：inotify watch 路径翻译/事件回翻、mmap/O_PATH 可行性判定。
 pub mod path_semantics;
 /// 平台策略判定：io_uring 禁用、跨进程访问拒绝、/dev 白名单、resolve flags、静态探测。
 pub mod policy;
-/// 语义色板 / Design Tokens：CLI ANSI 与 TUI ratatui 共用一份色值定义。
-pub mod palette;
 /// 端口转发助手：探测容器服务端口 + 生成手机本地访问地址（PRoot 共享网络栈，
 /// 无需真转发进程）。对标 portmapper 的可达性体验。
 pub mod port_forward;
@@ -94,6 +94,39 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub use translate::TranslateRules;
+
+/// 凭据与用户配置文件落盘后统一收紧为仅拥有者可读写（0o600）。
+///
+/// 非 Unix 平台无 POSIX 权限语义，跳过。写失败不改主流程结果——文件已
+/// 成功落盘，权限收紧属于纵深防御，调用方不应因权限位失败而回滚数据。
+pub fn restrict_to_owner(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+#[cfg(all(test, unix))]
+mod owner_perm_tests {
+    use super::*;
+
+    #[test]
+    fn restrict_to_owner_sets_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mox-proot-perm-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("credential.toml");
+        std::fs::write(&file, "token = \"x\"\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        restrict_to_owner(&file);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "凭据文件权限必须收紧到 0600");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 
 /// PRoot 引擎统一错误类型（thiserror 展开风格手写）。
 #[derive(Debug)]

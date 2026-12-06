@@ -1,0 +1,40 @@
+# cargo-deny 策略：与 Cargo.lock（精确钉版本）配合，钉住依赖来源与许可证。
+# CI 运行 `cargo deny check --all-features`。
+
+[advisories]
+yanked = "warn"
+ignore = [
+    # 仅影响 curve25519-dalek 的 nightly AVX-512 后端；项目 CI 用 stable。
+    { id = "RUSTSEC-2026-0620", reason = "Nightly-only AVX-512 backend; stable builds unaffected." },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSD-1-Clause",
+    "0BSD",
+    "Unlicense",
+    "Zlib",
+    "ISC",
+    "MPL-2.0",
+    "LGPL-2.1-or-later",
+    "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "WTFPL",
+    "GPL-3.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

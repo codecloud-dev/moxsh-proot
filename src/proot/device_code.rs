@@ -65,18 +65,9 @@ pub fn store_device_token(token: &str) -> Result<(), String> {
     f.write_all(token.trim().as_bytes())
         .and_then(|_| f.write_all(b"\n"))
         .map_err(|e| format!("写 device_token 失败: {e}"))?;
-    set_readonly(&p);
+    crate::proot::restrict_to_owner(&p);
     Ok(())
 }
-
-#[cfg(unix)]
-fn set_readonly(p: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn set_readonly(_p: &std::path::Path) {}
 
 /// 读取已落盘的 device_token（已绑定返回 Some）。
 pub fn load_device_token() -> Option<String> {

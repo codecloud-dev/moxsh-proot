@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # 六个架构全部并行，缩短发布窗口；单个失败不取消其它构建。
+      max-parallel: 6
       matrix:
         include:
           # Termux / Android（build.rs 会经 cc 编 c/proot_bridge.c，需 NDK）

@@ -158,11 +158,7 @@ pub fn load_or_create_device_id() -> Result<String, String> {
     let id = hex(&random_16());
     fs::create_dir_all(&dir).map_err(|e| format!("创建 {dir:?} 失败: {e}"))?;
     fs::write(&path, format!("{id}\n")).map_err(|e| format!("写 device_id 失败: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
+    crate::proot::restrict_to_owner(&path);
     Ok(id)
 }
 

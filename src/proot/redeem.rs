@@ -16,6 +16,15 @@ const ENTITLEMENT_VERIFY_KEY: [u8; 32] = [
     0x6c, 0x82, 0xf5, 0xd1, 0x75, 0x3c, 0x2c, 0x7e, 0x12, 0x06, 0x89, 0x60, 0x67, 0x9e, 0xcc, 0xe9,
     0x50, 0xbf, 0x60, 0xd0, 0x4d, 0x71, 0xf9, 0xb8, 0x9a, 0x50, 0x38, 0xd9, 0x06, 0xfe, 0x72, 0x29,
 ];
+/// 当前签名密钥的 keyId。轮换时在服务端发布新 keyId + 公钥，客户端
+/// 按新 id 验签；过渡期内旧 keyId 的缓存仍可通过。
+const ENTITLEMENT_KEY_ID: &str = "mox-ent-1";
+
+/// 授权验签公钥环。当前仅一把键；轮换时在 [`crate::crypto::VerifyKeyRing`]
+/// 上 `add` 新键 → `activate` → 过渡期后 `retire` 旧键即可，无需改门控逻辑。
+fn entitlement_keys() -> crate::crypto::VerifyKeyRing {
+    crate::crypto::VerifyKeyRing::new(ENTITLEMENT_KEY_ID, ENTITLEMENT_VERIFY_KEY)
+}
 
 /// 极简 base64 标准字母解码（内联，避免新增依赖；仅签名校验用）。
 fn b64_decode(s: &str) -> Option<Vec<u8>> {
@@ -53,9 +62,24 @@ fn canonical_entitlement_blob(ents: &[Entitlement]) -> String {
 }
 
 /// 校验授权缓存签名（服务端 Ed25519）。`sig_b64` 为服务端追加的 `sig <b64>` 行。
-/// 仅当签名存在且有效时返回 true；客户端无私钥，无法伪造。
+/// 未带 keyId 的历史签名按当前键验签；客户端无私钥，无法伪造。
 pub fn verify_entitlement_signature(ents: &[Entitlement], sig_b64: &str) -> bool {
+    verify_entitlement_signature_with_kid(ents, None, sig_b64)
+}
+
+/// 按签名携带的 keyId 选择验签公钥。未知 keyId（含已撤下的旧键）直接拒绝，
+/// 不回落到当前键——避免轮换后旧签名绕过。
+pub fn verify_entitlement_signature_with_kid(
+    ents: &[Entitlement],
+    kid: Option<&str>,
+    sig_b64: &str,
+) -> bool {
     use ed25519_dalek::Verifier;
+    let ring = entitlement_keys();
+    let key = match ring.select(kid) {
+        Some(k) => k,
+        None => return false,
+    };
     let raw = match b64_decode(sig_b64) {
         Some(r) if r.len() == 64 => r,
         _ => return false,
@@ -64,7 +88,7 @@ pub fn verify_entitlement_signature(ents: &[Entitlement], sig_b64: &str) -> bool
         Ok(a) => a,
         Err(_) => return false,
     };
-    let vk = match ed25519_dalek::VerifyingKey::from_bytes(&ENTITLEMENT_VERIFY_KEY) {
+    let vk = match ed25519_dalek::VerifyingKey::from_bytes(key) {
         Ok(k) => k,
         Err(_) => return false,
     };
@@ -119,6 +143,8 @@ pub struct EntCache {
     /// 服务端 Ed25519 签名（base64）。存在且有效时门禁完全信任缓存；
     /// 缺失则回退旧行为（设备绑定 + TTL）；无效则视为篡改直接拒绝。
     pub sig: Option<String>,
+    /// 签名所用 keyId。None = 历史签名，按当前键验签。
+    pub sig_kid: Option<String>,
 }
 
 /// 当前 unix 秒（时钟异常回落 0）。
@@ -197,6 +223,7 @@ pub fn save_device(root: &Path, dev: &DeviceInfo) -> ProotResult<()> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text).map_err(ProotError::Io)?;
     std::fs::rename(&tmp, &path).map_err(ProotError::Io)?;
+    crate::proot::restrict_to_owner(&path);
     Ok(())
 }
 
@@ -323,10 +350,18 @@ fn safe_override_url(env_val: &str, default: String) -> String {
     default
 }
 
+/// 服务端签名及其 keyId（轮换用）。
+/// 旧响应只有 `sig <b64>`，`kid` 为 None，验签时按当前键处理。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureInfo {
+    pub kid: Option<String>,
+    pub sig: String,
+}
+
 /// 联网拉取本机全部授权：`GET <api>?device_token=<hex>` → 逐行解析 `ok <pid> <tier> <exp>`，
-/// 末尾可选 `sig <base64>` 为服务端 Ed25519 签名。
-/// 404（无授权）是正常空态，返回空列表而非错误。返回 `(授权列表, 签名)`。
-pub fn fetch_entitlements(token: &str) -> ProotResult<(Vec<Entitlement>, Option<String>)> {
+/// 末尾可选 `sig [<keyId>] <base64>` 为服务端 Ed25519 签名。
+/// 404（无授权）是正常空态，返回空列表而非错误。返回 `(授权列表, 签名信息)`。
+pub fn fetch_entitlements(token: &str) -> ProotResult<(Vec<Entitlement>, Option<SignatureInfo>)> {
     let api = entitlement_api();
     let url = format!("{}?device_token={}", api, token.trim());
     let out = Command::new("curl")
@@ -355,7 +390,7 @@ pub fn fetch_entitlements(token: &str) -> ProotResult<(Vec<Entitlement>, Option<
         }
     }
     let mut ents = Vec::new();
-    let mut sig: Option<String> = None;
+    let mut sig: Option<SignatureInfo> = None;
     for line in body.lines() {
         let mut it = line.split_whitespace();
         match it.next() {
@@ -373,10 +408,19 @@ pub fn fetch_entitlements(token: &str) -> ProotResult<(Vec<Entitlement>, Option<
                 });
             }
             Some("sig") => {
-                // 服务端 Ed25519 签名（base64）；后续落盘缓存并在门控时验签。
-                let s = it.next().unwrap_or("").to_string();
+                // 服务端 Ed25519 签名（base64），可带 keyId：
+                // `sig <b64>`（旧）或 `sig <keyId> <b64>`（轮换后）。
+                let first = it.next().unwrap_or("");
+                let second = it.next();
+                let (kid, s) = match second {
+                    Some(s) => (Some(first.to_string()), s),
+                    None => (None, first),
+                };
                 if !s.is_empty() {
-                    sig = Some(s);
+                    sig = Some(SignatureInfo {
+                        kid,
+                        sig: s.to_string(),
+                    });
                 }
             }
             _ => {} // 容忍空行/杂讯行
@@ -392,8 +436,14 @@ pub fn ents_file_path(root: &Path) -> PathBuf {
     root.join(ENTS_FILE_REL)
 }
 
-/// 写授权缓存（原子替换）。`sig` 为服务端 Ed25519 签名（base64），无则省略。
-pub fn save_ents(root: &Path, ents: &[Entitlement], sig: Option<&str>) -> ProotResult<()> {
+/// 写授权缓存（原子替换）。`sig` 为服务端 Ed25519 签名（base64），
+/// `kid` 为其 keyId（None = 历史签名，按当前键验签）。
+pub fn save_ents(
+    root: &Path,
+    ents: &[Entitlement],
+    sig: Option<&str>,
+    kid: Option<&str>,
+) -> ProotResult<()> {
     std::fs::create_dir_all(root).map_err(ProotError::Io)?;
     let dev_tok = load_device(root).map(|d| d.token).unwrap_or_default();
     let mut text = format!(
@@ -405,6 +455,9 @@ pub fn save_ents(root: &Path, ents: &[Entitlement], sig: Option<&str>) -> ProotR
         dev_tok
     );
     if let Some(s) = sig {
+        if let Some(k) = kid {
+            text.push_str(&format!("sig_kid = \"{}\"\n", k));
+        }
         text.push_str(&format!("sig = \"{}\"\n", s));
     }
     for e in ents {
@@ -417,12 +470,8 @@ pub fn save_ents(root: &Path, ents: &[Entitlement], sig: Option<&str>) -> ProotR
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text).map_err(ProotError::Io)?;
     std::fs::rename(&tmp, &path).map_err(ProotError::Io)?;
-    // 授权缓存含设备令牌与商品授权，仅拥有者可读写（0o600），降低本地泄露。
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    // 授权缓存含设备令牌与商品授权，统一收紧为仅拥有者可读写。
+    crate::proot::restrict_to_owner(&path);
     Ok(())
 }
 
@@ -466,6 +515,7 @@ pub fn load_ents(root: &Path) -> Option<EntCache> {
                 "fetched_at" if in_cache => c.fetched_at = v.parse().unwrap_or(0),
                 "device_token" if in_cache => c.device_token = v.to_string(),
                 "sig" if in_cache => c.sig = Some(v.to_string()),
+                "sig_kid" if in_cache => c.sig_kid = Some(v.to_string()),
                 "product_id" => {
                     if let Some(e) = cur.as_mut() {
                         e.product_id = v.to_string()
@@ -530,7 +580,7 @@ pub fn has_entitlement(root: &Path, product_id: &str) -> bool {
         Some(s) => s,
         None => return false,
     };
-    if !verify_entitlement_signature(&cache.ents, sig) {
+    if !verify_entitlement_signature_with_kid(&cache.ents, cache.sig_kid.as_deref(), sig) {
         return false;
     }
     // 签名有效：完全信任服务端声明——离线也按到期日生效，无需 TTL。
@@ -546,7 +596,12 @@ pub fn has_entitlement(root: &Path, product_id: &str) -> bool {
 pub fn refresh_ents(root: &Path) -> ProotResult<Vec<Entitlement>> {
     let dev = ensure_device(root)?;
     let (ents, sig) = fetch_entitlements(&dev.token)?;
-    save_ents(root, &ents, sig.as_deref())?;
+    save_ents(
+        root,
+        &ents,
+        sig.as_ref().map(|s| s.sig.as_str()),
+        sig.as_ref().and_then(|s| s.kid.as_deref()),
+    )?;
     Ok(ents)
 }
 
@@ -765,7 +820,7 @@ pub(crate) mod testkit {
             },
         )
         .unwrap();
-        save_ents(root, ents, Some(sig)).unwrap();
+        save_ents(root, ents, Some(sig), None).unwrap();
     }
 }
 
@@ -897,7 +952,7 @@ mod tests {
             },
         )
         .unwrap();
-        save_ents(root, ents, Some(sig)).unwrap();
+        save_ents(root, ents, Some(sig), None).unwrap();
     }
 
     #[test]
@@ -1126,6 +1181,38 @@ mod tests {
         ];
         assert!(!verify_entitlement_signature(&two, SIG_SINGLE));
         assert!(verify_entitlement_signature(&two, SIG_TWO));
+    }
+
+    /// keyId 轮换：当前 id 可验，未知/已撤 id 直接拒绝且不回落当前键；
+    /// 落盘/读取必须保留 keyId，供过渡期旧缓存继续验签。
+    #[test]
+    fn signature_kid_roundtrip_and_unknown_rejected() {
+        let ents = vec![Entitlement {
+            product_id: "proot-pro".into(),
+            tier: "pro".into(),
+            exp: 0,
+        }];
+        assert!(verify_entitlement_signature_with_kid(
+            &ents,
+            Some(ENTITLEMENT_KEY_ID),
+            SIG_SINGLE
+        ));
+        assert!(!verify_entitlement_signature_with_kid(
+            &ents,
+            Some("mox-ent-old"),
+            SIG_SINGLE
+        ));
+
+        let root = tmp("sigkid");
+        save_ents(&root, &ents, Some(SIG_SINGLE), Some(ENTITLEMENT_KEY_ID)).unwrap();
+        let cache = load_ents(&root).unwrap();
+        assert_eq!(cache.sig_kid.as_deref(), Some(ENTITLEMENT_KEY_ID));
+        assert!(verify_entitlement_signature_with_kid(
+            &cache.ents,
+            cache.sig_kid.as_deref(),
+            cache.sig.as_deref().unwrap()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

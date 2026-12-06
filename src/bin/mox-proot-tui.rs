@@ -26,7 +26,10 @@ fn main() {
     for a in &args {
         match a.as_str() {
             "--version" | "-V" => {
-                println!("mox-proot-tui {}（ratatui 控制台）", env!("CARGO_PKG_VERSION"));
+                println!(
+                    "mox-proot-tui {}（ratatui 控制台）",
+                    env!("CARGO_PKG_VERSION")
+                );
                 std::process::exit(0);
             }
             "-h" | "--help" => {
@@ -46,7 +49,9 @@ fn main() {
     // 无 TTY：不进备用屏幕、不改 termios，明确降级而不是硬崩或 os error 11。
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         eprintln!("mox-proot-tui: 需要交互终端（TTY）才能打开控制台。");
-        eprintln!("当前环境无 TTY，请改用命令版：mox-proot-distro list / install <id> / login <id>");
+        eprintln!(
+            "当前环境无 TTY，请改用命令版：mox-proot-distro list / install <id> / login <id>"
+        );
         std::process::exit(2);
     }
     std::process::exit(mox_proot::proot::tui::run_tui());

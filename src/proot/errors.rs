@@ -68,10 +68,8 @@ pub const E_ROOTFS_MISSING: MoxErrorCode = MoxErrorCode::new("MOX_E010", 2, Erro
 pub const E_DISTRO_UNKNOWN: MoxErrorCode = MoxErrorCode::new("MOX_E011", 2, ErrorCategory::Fs);
 pub const E_DISTRO_MISSING: MoxErrorCode = MoxErrorCode::new("MOX_E012", 2, ErrorCategory::Fs);
 pub const E_DISTRO_EXISTS: MoxErrorCode = MoxErrorCode::new("MOX_E013", 17, ErrorCategory::Fs);
-pub const E_UNSUPPORTED_ARCH: MoxErrorCode =
-    MoxErrorCode::new("MOX_E014", 95, ErrorCategory::Fs);
-pub const E_DOWNLOAD_REQUIRED: MoxErrorCode =
-    MoxErrorCode::new("MOX_E015", 2, ErrorCategory::Fs);
+pub const E_UNSUPPORTED_ARCH: MoxErrorCode = MoxErrorCode::new("MOX_E014", 95, ErrorCategory::Fs);
+pub const E_DOWNLOAD_REQUIRED: MoxErrorCode = MoxErrorCode::new("MOX_E015", 2, ErrorCategory::Fs);
 // 策略拒绝与越界：分开的 id，脚本可区分
 pub const E_POLICY_DENIED: MoxErrorCode = MoxErrorCode::new("MOX_E020", 1, ErrorCategory::Policy);
 pub const E_PATH_ESCAPE: MoxErrorCode = MoxErrorCode::new("MOX_E021", 18, ErrorCategory::Escape);
@@ -182,19 +180,10 @@ mod tests {
     fn code_for_maps_every_variant() {
         let cases: Vec<(ProotError, MoxErrorCode)> = vec![
             (ProotError::InvalidArg("x".into()), E_ARG),
-            (
-                ProotError::BufferTooSmall {
-                    need: 10,
-                    cap: 2,
-                },
-                E_BUFFER,
-            ),
+            (ProotError::BufferTooSmall { need: 10, cap: 2 }, E_BUFFER),
             (ProotError::RootfsMissing("p".into()), E_ROOTFS_MISSING),
             (ProotError::DistroUnknown("d".into()), E_DISTRO_UNKNOWN),
-            (
-                ProotError::DistroNotInstalled("d".into()),
-                E_DISTRO_MISSING,
-            ),
+            (ProotError::DistroNotInstalled("d".into()), E_DISTRO_MISSING),
             (
                 ProotError::DistroAlreadyInstalled("d".into()),
                 E_DISTRO_EXISTS,

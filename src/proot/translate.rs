@@ -156,6 +156,34 @@ impl TranslateRules {
         self.rootfs.join(".mox_proot_hidden").join("noent")
     }
 
+    /// 识别 readlink 路径是否为 `/proc/<pid>/fd/<n>`（`self`/`thread-self`
+    /// 亦算），命中返回 fd 号。调用方据此对 readlink 返回的目标做脱敏。
+    pub fn proc_fd_number(path: &str) -> Option<u32> {
+        let comps = split_comps(&normalize(path));
+        if comps.len() != 4 || comps.first().map(String::as_str) != Some("proc") {
+            return None;
+        }
+        let owner = comps[1].as_str();
+        let is_pid =
+            owner == "self" || owner == "thread-self" || owner.chars().all(|c| c.is_ascii_digit());
+        if !is_pid || comps[2] != "fd" {
+            return None;
+        }
+        comps[3].parse::<u32>().ok()
+    }
+
+    /// readlink `/proc/<pid>/fd/<n>` 返回宿主真实目标时的 guest 视角。
+    ///
+    /// fd 的 dentry 是内核解析后的宿主路径：能反推到 guest 路径就反推；
+    /// 反推失败（宿主私有路径、socket、memfd、匿名 inode 等）时给中性的
+    /// `/dev/fd/<n>`，绝不把宿主绝对路径回显给 guest。
+    pub fn desensitize_proc_fd_target(&self, host: &Path, fd: u32) -> String {
+        match self.host_to_guest(host) {
+            Some(guest) => guest,
+            None => format!("/dev/fd/{}", fd),
+        }
+    }
+
     /// proot-distro 默认绑定集构造（对齐 proot-distro login 的 --bind 列表）。
     pub fn with_distro_defaults(rootfs: &Path) -> TranslateRules {
         let mut r = TranslateRules::new(rootfs);
@@ -584,6 +612,19 @@ mod tests {
         );
     }
 
+    /// 5b. 结构化 trace 记录的 binding_hit 必须与正向翻译同款最长前缀判定，
+    /// 避免日志里记的命中项与实际翻译用的绑定不一致。
+    #[test]
+    fn binding_hit_uses_longest_prefix() {
+        let r = rules();
+        assert_eq!(
+            r.binding_hit("/dev/urandom"),
+            Some("/dev/urandom".to_string())
+        );
+        assert_eq!(r.binding_hit("/dev/null"), Some("/dev".to_string()));
+        assert_eq!(r.binding_hit("/usr/bin/ls"), None);
+    }
+
     /// 6. 绑定优先级覆盖：同 guest 两个绑定，后绑定覆盖先绑定（上游栈顶优先）。
     #[test]
     fn later_binding_overrides() {
@@ -728,20 +769,52 @@ mod tests {
         );
     }
 
-    /// 16b. /proc/self/fd/N 脱敏（文心审计项，代码已覆盖，测试固化）：
-    /// readlink `/proc/self/fd/N` 返回宿主真实路径（fd 指向 rootfs 内文件），
-    /// exit 阶段经 `handle_exit_restore` 的 host_to_guest 反推回 guest 视角，
-    /// 不把宿主绝对路径（如 /data/data/.../rootfs/home）泄漏给 guest。
+    /// 16b. /proc/self/fd/N 脱敏：能反推的返回 guest 路径，反推失败给中性占位。
     #[test]
     fn proc_self_fd_target_de_translated() {
         let rf = std::env::temp_dir().join("mox-proot-test-fd-detranslate");
         let r = TranslateRules::new(&rf);
         let host_target = rf.join("home/user/secret.txt");
-        // host→guest 反推：rootfs 前缀被剥离，guest 看到 /home/user/secret.txt。
         assert_eq!(
-            r.host_to_guest(&host_target),
-            Some("/home/user/secret.txt".to_string())
+            r.desensitize_proc_fd_target(&host_target, 3),
+            "/home/user/secret.txt"
         );
+        // 宿主私有路径/socket 等无法反推时绝不回显绝对路径。
+        for target in [
+            Path::new("/data/local/tmp/host-only"),
+            Path::new("socket:[12345]"),
+            Path::new("/dev/null"),
+        ] {
+            let got = r.desensitize_proc_fd_target(target, 7);
+            assert_eq!(got, "/dev/fd/7", "宿主目标 {:?} 不应泄漏", target);
+            assert!(!got.contains("/data"), "{} 泄漏了宿主路径", got);
+        }
+    }
+
+    /// /proc/<pid>/fd/<n> 路径识别：只认组件完整的 fd 路径。
+    #[test]
+    fn proc_fd_path_recognized() {
+        assert_eq!(TranslateRules::proc_fd_number("/proc/self/fd/0"), Some(0));
+        assert_eq!(TranslateRules::proc_fd_number("/proc/1234/fd/12"), Some(12));
+        assert_eq!(
+            TranslateRules::proc_fd_number("/proc/thread-self/fd/9"),
+            Some(9)
+        );
+        for bad in [
+            "/proc/self/fd",
+            "/proc/self/fd/abc",
+            "/proc/self/status",
+            "/proc/self/fd/1/extra",
+            "/dev/fd/1",
+            "/proc/self/fd/-1",
+        ] {
+            assert_eq!(
+                TranslateRules::proc_fd_number(bad),
+                None,
+                "{} 不应命中",
+                bad
+            );
+        }
     }
 
     /// 17. host → guest 无关路径返回 None（调用方透传）。

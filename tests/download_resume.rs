@@ -88,7 +88,11 @@ fn curl_fetch_resumes_from_existing_part_file() {
     )
     .expect("curl 应可执行");
     assert!(ok, "续传应成功");
-    assert_eq!(std::fs::read(&part).unwrap(), body, "续传后内容必须逐字节一致");
+    assert_eq!(
+        std::fs::read(&part).unwrap(),
+        body,
+        "续传后内容必须逐字节一致"
+    );
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&dir);
 }

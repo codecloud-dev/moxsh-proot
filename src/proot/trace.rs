@@ -79,7 +79,9 @@ impl Default for TraceLog {
 impl TraceLog {
     /// 依据 `MOX_TRACE` 决定是否启用；非 "1" 一律关闭。
     pub fn new() -> Self {
-        let enabled = std::env::var("MOX_TRACE").map(|v| v == "1").unwrap_or(false);
+        let enabled = std::env::var("MOX_TRACE")
+            .map(|v| v == "1")
+            .unwrap_or(false);
         Self {
             enabled,
             events: RefCell::new(Vec::new()),

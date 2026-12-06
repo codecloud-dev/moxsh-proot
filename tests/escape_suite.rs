@@ -65,7 +65,10 @@ fn e4_io_uring_never_allowed() {
 /// E5: 跨进程 fd/内存访问默认拒绝，只有显式开关才放行。
 #[test]
 fn e5_cross_process_denied_by_default() {
-    assert_eq!(cross_process_verdict(false), PolicyVerdict::DenyErrno(EPERM));
+    assert_eq!(
+        cross_process_verdict(false),
+        PolicyVerdict::DenyErrno(EPERM)
+    );
     assert_eq!(cross_process_verdict(true), PolicyVerdict::Allow);
 }
 
@@ -87,7 +90,12 @@ fn e7_mmap_mode_mutually_exclusive() {
 /// E8: /dev 白名单之外（-binder/kgsl/input）一律不投影。
 #[test]
 fn e8_dev_non_allowlist_not_projected() {
-    for dev in ["/dev/binder", "/dev/kgsl-3d0", "/dev/input/event0", "/dev/mem"] {
+    for dev in [
+        "/dev/binder",
+        "/dev/kgsl-3d0",
+        "/dev/input/event0",
+        "/dev/mem",
+    ] {
         assert!(!dev_projectable(dev), "{} 不应投影", dev);
     }
     assert!(dev_projectable("/dev/null"));

@@ -537,9 +537,7 @@ impl ProbeResult {
                 let end = s.find('"')?;
                 Some(&s[..end])
             } else {
-                let end = rest
-                    .find([',', '}'])
-                    .unwrap_or(rest.len());
+                let end = rest.find([',', '}']).unwrap_or(rest.len());
                 Some(rest[..end].trim())
             }
         }
@@ -598,7 +596,9 @@ pub fn save_cached_probe(path: &Path, p: &ProbeResult) -> std::io::Result<()> {
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, p.to_json())?;
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, path)?;
+    crate::proot::restrict_to_owner(path);
+    Ok(())
 }
 
 /// 带缓存的探测主入口。refresh=true 跳过缓存强制重探。
@@ -677,8 +677,14 @@ pub fn build_profile_with_probe(system_dns_csv: &str, p: &ProbeResult) -> Networ
 pub fn probe_report(p: &ProbeResult) -> String {
     let mut out = String::new();
     out.push_str("== mox-proot 网络探测 ==\n");
-    out.push_str(&format!("IPv4 出网：{}\n", if p.v4_ok { "通" } else { "不通" }));
-    out.push_str(&format!("IPv6 路由：{}\n", if p.v6_ok { "通" } else { "不通" }));
+    out.push_str(&format!(
+        "IPv4 出网：{}\n",
+        if p.v4_ok { "通" } else { "不通" }
+    ));
+    out.push_str(&format!(
+        "IPv6 路由：{}\n",
+        if p.v6_ok { "通" } else { "不通" }
+    ));
     out.push_str(&format!(
         "464XLAT/NAT64：{}\n",
         if p.clat { "检测到" } else { "未检测到" }
@@ -889,7 +895,7 @@ mod tests {
         assert!(profile.dns.iter().all(|d| !d.is_v6));
         assert!(!profile.ipv6_ok);
         assert!(egress_available(&p)); // v4_ok=true → 有出网
-        // v6 可用：写 v6
+                                       // v6 可用：写 v6
         p.v6_ok = true;
         let profile = build_profile_with_probe("", &p);
         assert!(profile.dns.iter().any(|d| d.is_v6));

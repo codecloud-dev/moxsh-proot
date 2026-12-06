@@ -4,6 +4,7 @@ name: Rust 检查（引擎质量门）
 #   - cargo test（单元 + 集成）
 #   - clippy 静态检查（-D warnings 严格模式：存量警告已清零，新增警告即失败）
 #   - cargo audit 依赖漏洞扫描（libc/tar/flate2/cc 全部精确钉版本，仍留扫描兜底）
+#   - cargo deny 依赖策略检查（许可证 / 来源 / yank，钉 Cargo.lock）
 #   - Android aarch64 交叉编译检查——build.rs 在 android target 下会经 cc 编译
 #     c/proot_bridge.c，必须有真实 NDK 工具链（aarch64-linux-android*-clang wrapper）
 on:
@@ -16,6 +17,7 @@ on:
       - "build.rs"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "deny.toml"
       - ".github/workflows/rust-check.yml"
   pull_request:
     paths:
@@ -25,6 +27,7 @@ on:
       - "build.rs"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "deny.toml"
       - ".github/workflows/rust-check.yml"
   workflow_dispatch:
 
@@ -70,6 +73,17 @@ jobs:
         # avx512ifma/avx512vl）；本项目 CI 用 stable、Android 目标 aarch64，官方
         # workaround「compile on stable」即不受影响。精确豁免这一条，其余一律放行失败。
         run: cargo audit --ignore RUSTSEC-2026-0620
+
+  deny:
+    name: 依赖策略检查（cargo-deny）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny check（锁定 Cargo.lock）
+        run: cargo deny check --all-features --locked
 
   ndk-cross:
     name: Android aarch64 交叉编译检查

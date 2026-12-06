@@ -17,7 +17,11 @@ struct Sandbox {
 
 impl Sandbox {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("mox-proot-wizard-it-{}-{}", tag, std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "mox-proot-wizard-it-{}-{}",
+            tag,
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self { dir }
@@ -150,7 +154,12 @@ fn wizard_bad_args() {
     ] {
         let out = sb.run(&args);
         // 2026-11-08 真机复测：CLI 错误路径统一 rc≠0（用法/缺参数/未知参数）。
-        assert!(!out.status.success(), "{:?} 是用法错误，应退出非 0：{:?}", args, out);
+        assert!(
+            !out.status.success(),
+            "{:?} 是用法错误，应退出非 0：{:?}",
+            args,
+            out
+        );
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
             stdout.contains(needle),
@@ -161,10 +170,7 @@ fn wizard_bad_args() {
         );
     }
     // 参数错误路径不该留下 config.toml。
-    assert!(
-        !sb.cfg().join("config.toml").exists(),
-        "错误路径不该写配置"
-    );
+    assert!(!sb.cfg().join("config.toml").exists(), "错误路径不该写配置");
 }
 
 /// 路径穿越防护：`--distro ../evil` 必须被 id 白名单拦下
@@ -174,14 +180,15 @@ fn wizard_rejects_path_traversal_id() {
     let sb = Sandbox::new("traversal");
     let out = sb.run(&["wizard", "--distro", "../../evil"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("非法发行版 id"), "未拦截穿越 id：{}", stdout);
+    assert!(
+        stdout.contains("非法发行版 id"),
+        "未拦截穿越 id：{}",
+        stdout
+    );
     // 穿越目标不得被创建（bin/../../evil = 沙箱根/evil）。
     assert!(!sb.dir.join("evil").exists(), "穿越写出了文件");
     // 拦截发生在写配置之前。
-    assert!(
-        !sb.cfg().join("config.toml").exists(),
-        "拦截前不该写配置"
-    );
+    assert!(!sb.cfg().join("config.toml").exists(), "拦截前不该写配置");
 }
 
 /// 路径穿越防护（二进制 `login`/`shell` 入口）：`login ../../etc` 必须经过

@@ -159,7 +159,7 @@ pub fn save_state(root: &Path, state: &FanState) -> ProotResult<()> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, text).map_err(ProotError::Io)?;
     std::fs::rename(&tmp, &path).map_err(ProotError::Io)?;
-    set_private_permissions(&path);
+    crate::proot::restrict_to_owner(&path);
     Ok(())
 }
 
@@ -178,15 +178,6 @@ fn valid_activation_code(code: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
-
-/// 把令牌/缓存文件设为仅拥有者可读写（0o600），降低本地泄露风险。
-#[cfg(unix)]
-fn set_private_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-#[cfg(not(unix))]
-fn set_private_permissions(_path: &Path) {}
 
 /// 联网校验激活码：`POST <API> {"code":..}` → 解析 `ok <tier> <exp>`。
 /// 契约见模块文档；失败返回可读原因。

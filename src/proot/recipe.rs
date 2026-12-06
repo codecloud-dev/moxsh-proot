@@ -644,8 +644,11 @@ script = "vnc.sh"
             assert_eq!(r.script, script, "配方 {} 的脚本名不匹配", id);
             assert!(r.requires.is_empty(), "服务配方 {} 不应有付费门禁", id);
             assert!(!r.fan_only, "服务配方 {} 不应是专属配方", id);
-            assert!(r.tags.iter().any(|t| t == "service"), "配方 {} 应有 service 标签", id);
+            assert!(
+                r.tags.iter().any(|t| t == "service"),
+                "配方 {} 应有 service 标签",
+                id
+            );
         }
     }
-
 }

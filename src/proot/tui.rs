@@ -528,10 +528,7 @@ impl App {
 
     /// 选择配方应用的目标容器：发行版 tab 当前选中的已装容器优先，否则第一个已装容器。
     fn pick_recipe_distro(&self) -> Option<String> {
-        pick_recipe_distro_from(
-            self.distro_state.selected(),
-            &self.rows,
-        )
+        pick_recipe_distro_from(self.distro_state.selected(), &self.rows)
     }
 
     /// 应用配方到目标容器（0.3.0 配方系统收口）。
@@ -558,9 +555,12 @@ impl App {
         let rc = leave_tui_for(move || {
             let idx = RecipeIndex::load();
             match idx.apply(&root, &rid_owned, &distro_owned) {
-                Ok(code) if code == 0 => 0,
+                Ok(0) => 0,
                 Ok(code) => {
-                    eprintln!("mox-proot: 配方 {} 在容器 {} 内退出码 {}", rid_owned, distro_owned, code);
+                    eprintln!(
+                        "mox-proot: 配方 {} 在容器 {} 内退出码 {}",
+                        rid_owned, distro_owned, code
+                    );
                     code
                 }
                 Err(e) => {
@@ -1518,21 +1518,46 @@ mod tests {
     #[test]
     fn recipe_distro_pick_prefers_selected_installed() {
         let rows = vec![
-            DistroRow { id: "alpine".into(), name: "Alpine".into(), installed: true },
-            DistroRow { id: "ubuntu".into(), name: "Ubuntu".into(), installed: true },
-            DistroRow { id: "debian".into(), name: "Debian".into(), installed: false },
+            DistroRow {
+                id: "alpine".into(),
+                name: "Alpine".into(),
+                installed: true,
+            },
+            DistroRow {
+                id: "ubuntu".into(),
+                name: "Ubuntu".into(),
+                installed: true,
+            },
+            DistroRow {
+                id: "debian".into(),
+                name: "Debian".into(),
+                installed: false,
+            },
         ];
         // 选中第 2 个（已装 ubuntu）→ 优先它，而不是第 1 个 alpine。
-        assert_eq!(pick_recipe_distro_from(Some(1), &rows).as_deref(), Some("ubuntu"));
+        assert_eq!(
+            pick_recipe_distro_from(Some(1), &rows).as_deref(),
+            Some("ubuntu")
+        );
         // 选中的是未装 debian → 回退第一个已装 alpine。
-        assert_eq!(pick_recipe_distro_from(Some(2), &rows).as_deref(), Some("alpine"));
+        assert_eq!(
+            pick_recipe_distro_from(Some(2), &rows).as_deref(),
+            Some("alpine")
+        );
         // 无选中 → 回退第一个已装。
-        assert_eq!(pick_recipe_distro_from(None, &rows).as_deref(), Some("alpine"));
+        assert_eq!(
+            pick_recipe_distro_from(None, &rows).as_deref(),
+            Some("alpine")
+        );
     }
 
     #[test]
     fn recipe_distro_pick_none_when_no_installed() {
-        let rows = vec![DistroRow { id: "kali".into(), name: "Kali".into(), installed: false }];
+        let rows = vec![DistroRow {
+            id: "kali".into(),
+            name: "Kali".into(),
+            installed: false,
+        }];
         assert_eq!(pick_recipe_distro_from(Some(0), &rows), None);
         assert_eq!(pick_recipe_distro_from(None, &[]), None);
     }

@@ -137,7 +137,11 @@ fn join_guest(prefix: &str, rel: &str) -> String {
     if prefix == "/" {
         format!("/{}", rel.trim_start_matches('/'))
     } else {
-        format!("{}/{}", prefix.trim_end_matches('/'), rel.trim_start_matches('/'))
+        format!(
+            "{}/{}",
+            prefix.trim_end_matches('/'),
+            rel.trim_start_matches('/')
+        )
     }
 }
 
@@ -234,7 +238,10 @@ mod tests {
     #[test]
     fn event_to_guest_via_rootfs_strip() {
         let w = WatchTable::new();
-        assert_eq!(w.event_to_guest(&rules(), Path::new("/rootfs/etc/hosts")), Some("/etc/hosts".to_string()));
+        assert_eq!(
+            w.event_to_guest(&rules(), Path::new("/rootfs/etc/hosts")),
+            Some("/etc/hosts".to_string())
+        );
     }
 
     #[test]
@@ -242,7 +249,10 @@ mod tests {
         let mut w = WatchTable::new();
         // 用一个 rules 不认识的前缀，确保走 reverse binding 分支。
         w.add_reverse_binding(Path::new("/watchroot"), "/watched");
-        assert_eq!(w.event_to_guest(&rules(), Path::new("/watchroot/a/b.txt")), Some("/watched/a/b.txt".to_string()));
+        assert_eq!(
+            w.event_to_guest(&rules(), Path::new("/watchroot/a/b.txt")),
+            Some("/watched/a/b.txt".to_string())
+        );
     }
 
     #[test]
@@ -250,12 +260,18 @@ mod tests {
         let mut w = WatchTable::new();
         w.add_reverse_binding(Path::new("/watchroot"), "/short");
         w.add_reverse_binding(Path::new("/watchroot/sub"), "/src");
-        assert_eq!(w.event_to_guest(&rules(), Path::new("/watchroot/sub/x")), Some("/src/x".to_string()));
+        assert_eq!(
+            w.event_to_guest(&rules(), Path::new("/watchroot/sub/x")),
+            Some("/src/x".to_string())
+        );
     }
 
     #[test]
     fn mmap_both_modes_rejected() {
-        assert_eq!(mmap_verdict(0, MAP_SHARED | MAP_PRIVATE), MmapVerdict::BothMapModes);
+        assert_eq!(
+            mmap_verdict(0, MAP_SHARED | MAP_PRIVATE),
+            MmapVerdict::BothMapModes
+        );
     }
 
     #[test]
@@ -269,8 +285,14 @@ mod tests {
 
     #[test]
     fn mmap_opath_needs_reopen() {
-        assert_eq!(mmap_verdict(O_PATH, MAP_SHARED), MmapVerdict::NeedReopenOPath);
-        assert_eq!(mmap_verdict(O_PATH | O_CLOEXEC, MAP_PRIVATE), MmapVerdict::NeedReopenOPath);
+        assert_eq!(
+            mmap_verdict(O_PATH, MAP_SHARED),
+            MmapVerdict::NeedReopenOPath
+        );
+        assert_eq!(
+            mmap_verdict(O_PATH | O_CLOEXEC, MAP_PRIVATE),
+            MmapVerdict::NeedReopenOPath
+        );
     }
 
     #[test]

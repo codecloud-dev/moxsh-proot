@@ -61,7 +61,10 @@ pub fn is_cross_process_syscall(internal_nr: u64) -> bool {
 
 /// 判断一个 syscall 是否属于 L7 的 io_uring 族（用内部号）。
 pub fn is_io_uring_syscall(internal_nr: u64) -> bool {
-    matches!(internal_nr, IO_URING_SETUP | IO_URING_ENTER | IO_URING_REGISTER)
+    matches!(
+        internal_nr,
+        IO_URING_SETUP | IO_URING_ENTER | IO_URING_REGISTER
+    )
 }
 
 // ---- A13: /dev 白名单投影 ----
@@ -161,7 +164,7 @@ mod tests {
         assert!(is_cross_process_syscall(438)); // pidfd_getfd
         assert!(is_cross_process_syscall(310)); // process_vm_readv
         assert!(is_cross_process_syscall(311)); // process_vm_writev
-        assert!(!is_cross_process_syscall(9));  // mmap
+        assert!(!is_cross_process_syscall(9)); // mmap
     }
 
     #[test]

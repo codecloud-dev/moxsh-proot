@@ -21,7 +21,8 @@ fn rotr(x: u32, n: u32) -> u32 {
 /// 计算 SHA-256 摘要。
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let mut msg = data.to_vec();
     let bit_len = (data.len() as u64) * 8;
@@ -144,6 +145,102 @@ fn fill_from_urandom(buf: &mut [u8]) -> bool {
         .is_ok()
 }
 
+/// 带 keyId 的验签公钥（Ed25519 32 字节）。
+///
+/// 轮换期多把公钥并存：签名自带 keyId，验签按 id 选键，旧签名在过渡期
+/// 仍可通过；过渡结束后撤下旧键，旧签名即被拒绝。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyKey {
+    /// 签名携带的密钥标识（版本化命名即可，不暴露密钥内容）。
+    pub id: String,
+    /// Ed25519 公钥字节。
+    pub bytes: [u8; 32],
+}
+
+/// keyId → 公钥表，含一个当前键。未带 keyId 的历史签名按当前键验。
+#[derive(Debug, Clone)]
+pub struct VerifyKeyRing {
+    keys: Vec<VerifyKey>,
+    active: String,
+}
+
+impl VerifyKeyRing {
+    /// 以当前键构造密钥环。
+    pub fn new(id: &str, bytes: [u8; 32]) -> Self {
+        Self {
+            keys: vec![VerifyKey {
+                id: id.to_string(),
+                bytes,
+            }],
+            active: id.to_string(),
+        }
+    }
+
+    /// 增加候选键（轮换第一步：新键可验，但新签名仍用当前键）。
+    /// 同 id 重复添加视为替换。
+    pub fn add(&mut self, id: &str, bytes: [u8; 32]) {
+        let entry = VerifyKey {
+            id: id.to_string(),
+            bytes,
+        };
+        if let Some(slot) = self.keys.iter_mut().find(|k| k.id == id) {
+            *slot = entry;
+        } else {
+            self.keys.push(entry);
+        }
+    }
+
+    /// 切换当前键（轮换第二步：之后签发的签名用此键，旧键仍可验）。
+    /// id 不存在时返回 false，不改变状态。
+    pub fn activate(&mut self, id: &str) -> bool {
+        if self.keys.iter().any(|k| k.id == id) {
+            self.active = id.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 撤下旧键（轮换第三步：过渡期结束后旧签名不再接受）。
+    /// 当前键不可撤；返回是否真的移除了键。
+    pub fn retire(&mut self, id: &str) -> bool {
+        if id == self.active {
+            return false;
+        }
+        let before = self.keys.len();
+        self.keys.retain(|k| k.id != id);
+        self.keys.len() != before
+    }
+
+    /// 当前键的 keyId。
+    pub fn active_id(&self) -> &str {
+        &self.active
+    }
+
+    /// 按键 id 取公钥。
+    pub fn get(&self, id: &str) -> Option<&[u8; 32]> {
+        self.keys.iter().find(|k| k.id == id).map(|k| &k.bytes)
+    }
+
+    /// 按签名携带的 id 选键；`None` 表示历史签名未带 id，用当前键。
+    pub fn select(&self, id: Option<&str>) -> Option<&[u8; 32]> {
+        match id {
+            Some(id) => self.get(id),
+            None => self.get(&self.active),
+        }
+    }
+
+    /// 密钥数量（过渡期应大于 1）。
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// 密钥环是否为空（正常构造恒为 false）。
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+}
+
 /// 生成 16 字节十六进制 nonce 字符串。
 pub fn nonce_hex() -> String {
     let mut b = [0u8; 16];
@@ -151,9 +248,7 @@ pub fn nonce_hex() -> String {
         // 理论上不可达（getrandom + urandom 双保险）；宁可短 nonce 也绝不固定全零。
         return String::new();
     }
-    b.iter()
-        .map(|x| format!("{:02x}", x))
-        .collect::<String>()
+    b.iter().map(|x| format!("{:02x}", x)).collect::<String>()
 }
 
 #[cfg(test)]
@@ -186,7 +281,9 @@ mod tests {
     fn sha256_448bit_single_block_boundary() {
         // 56 字节（448-bit）：padding 恰好占满一个额外块，验证块边界处理
         assert_eq!(
-            hex(&sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+            hex(&sha256(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }
@@ -264,6 +361,39 @@ mod tests {
             hex(&mac),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    #[test]
+    fn key_ring_rotation() {
+        let k1 = [1u8; 32];
+        let k2 = [2u8; 32];
+        let mut ring = VerifyKeyRing::new("k1", k1);
+        assert_eq!(ring.active_id(), "k1");
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.select(None), Some(&k1));
+        assert_eq!(ring.select(Some("k1")), Some(&k1));
+        assert_eq!(ring.select(Some("k2")), None);
+
+        // 第一步：新键上线但仍用当前键签发。
+        ring.add("k2", k2);
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring.select(None), Some(&k1));
+        assert_eq!(ring.select(Some("k2")), Some(&k2));
+
+        // 第二步：切换当前键，旧 keyId 的签名仍可验。
+        assert!(ring.activate("k2"));
+        assert_eq!(ring.active_id(), "k2");
+        assert_eq!(ring.select(None), Some(&k2));
+        assert_eq!(ring.select(Some("k1")), Some(&k1));
+        assert!(!ring.activate("missing"));
+
+        // 第三步：撤下旧键，旧签名被拒绝；当前键不可撤。
+        assert!(!ring.retire("k2"), "当前键不应被撤");
+        assert!(ring.retire("k1"));
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.select(Some("k1")), None);
+        assert!(!ring.retire("k1"), "重复撤下应返回 false");
+        assert_eq!(ring.select(None), Some(&k2));
     }
 
     #[test]

@@ -16,8 +16,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use mox_proot::proot::distro::DistroManager;
 use mox_proot::proot::cli;
+use mox_proot::proot::distro::DistroManager;
 use mox_proot::proot::links;
 
 fn main() {
@@ -25,13 +25,21 @@ fn main() {
     let root = default_root();
     // `--version`/`-V`：纯文本路径，不触网/不触引擎（musl 静态构建
     // 也能安全返回），与 `-h/--help` 同一层级。
-    if args.first().map(String::as_str).is_some_and(|a| matches!(a, "--version" | "-V")) {
+    if args
+        .first()
+        .map(String::as_str)
+        .is_some_and(|a| matches!(a, "--version" | "-V"))
+    {
         println!("{}", cli::version_line());
         process::exit(0);
     }
     // 子命令级 -h/--help：login/shell/launch 走 exec_* 分支，不进 proot_distro，
     // 帮助/版本类参数需在分发前统一拦截。
-    if args.len() >= 2 && args[1..].iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+    if args.len() >= 2
+        && args[1..]
+            .iter()
+            .any(|a| matches!(a.as_str(), "-h" | "--help"))
+    {
         if let Some(h) = cli::subcommand_help(args[0].as_str()) {
             print!("{}", h);
             process::exit(0);
@@ -43,9 +51,13 @@ fn main() {
         Some("launch") => exec_launch(&root, &args),
         Some("tui") => {
             #[cfg(feature = "tui")]
-            { mox_proot::proot::tui::run_tui() }
+            {
+                mox_proot::proot::tui::run_tui()
+            }
             #[cfg(not(feature = "tui"))]
-            { cli::launch_sibling_tui() }
+            {
+                cli::launch_sibling_tui()
+            }
         }
         _ => {
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -54,7 +66,11 @@ fn main() {
             // 返回非 0：旧实现 install/backup/restore 缺参数打印用法却 rc=0。
             let bad = cli::is_unknown_subcommand(&refs) || cli::is_error_output(&out);
             print!("{}", out);
-            if bad { 2 } else { 0 }
+            if bad {
+                2
+            } else {
+                0
+            }
         }
     };
     process::exit(code);
@@ -108,8 +124,11 @@ fn exec_login(root: &Path, args: &[String]) -> i32 {
     // 选项，明确报错而不是静默丢弃（避免"以为 -b 生效其实没有"）。
     if links::is_mx(spec) {
         if !head.is_empty() {
-            eprintln!("mox-proot-distro: mx: 短链启动不支持 -- 之前的引擎选项（{}）；\
-                       请改用普通发行版 id，或把参数放到 -- 之后作为容器内命令", head.join(" "));
+            eprintln!(
+                "mox-proot-distro: mx: 短链启动不支持 -- 之前的引擎选项（{}）；\
+                       请改用普通发行版 id，或把参数放到 -- 之后作为容器内命令",
+                head.join(" ")
+            );
             return 2;
         }
         return match cli::launch_spec(root, spec, &tail) {
@@ -179,9 +198,11 @@ fn exec_launch(root: &Path, args: &[String]) -> i32 {
         None => (rest.to_vec(), Vec::new()),
     };
     if !head.is_empty() {
-        eprintln!("mox-proot-distro: launch 不支持 -- 之前的引擎选项（{}）；\
+        eprintln!(
+            "mox-proot-distro: launch 不支持 -- 之前的引擎选项（{}）；\
                    请用 login/shell 带 -b/-w/-e，或把参数放到 -- 之后作为容器内命令",
-                  head.join(" "));
+            head.join(" ")
+        );
         return 2;
     }
     match cli::launch_spec(root, spec, &tail) {

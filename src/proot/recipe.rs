@@ -626,4 +626,26 @@ script = "vnc.sh"
             "注入 id 必须在索引层就被丢弃"
         );
     }
+
+    /// 一键服务模板（nginx/gitea/grafana/pihole）必须在内嵌索引里可解析，
+    /// 且是无门禁的免费配方、脚本名与 id 对齐。防止新增配方漏加索引或误写门禁。
+    #[test]
+    fn embedded_service_recipes_present_and_free() {
+        let idx = RecipeIndex::parse(EMBEDDED_INDEX);
+        for (id, script) in [
+            ("nginx", "nginx.sh"),
+            ("gitea", "gitea.sh"),
+            ("grafana", "grafana.sh"),
+            ("pihole", "pihole.sh"),
+        ] {
+            let r = idx
+                .find(id)
+                .unwrap_or_else(|_| panic!("内嵌索引缺少服务配方 {}", id));
+            assert_eq!(r.script, script, "配方 {} 的脚本名不匹配", id);
+            assert!(r.requires.is_empty(), "服务配方 {} 不应有付费门禁", id);
+            assert!(!r.fan_only, "服务配方 {} 不应是专属配方", id);
+            assert!(r.tags.iter().any(|t| t == "service"), "配方 {} 应有 service 标签", id);
+        }
+    }
+
 }

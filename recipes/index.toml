@@ -46,6 +46,38 @@ description = "websockify 桥接 VNC 到浏览器 WebSocket，免客户端"
 tags = "gui,remote,web"
 script = "novnc.sh"
 
+# ── 一键服务模板（net forward 端口探测 + 配方系统；容器内非特权端口）──
+# 服务以「前台启动脚本」形式提供，配合 pro-systemd 配方或手动 sh <start> 运行。
+# 端口均可用 MOX_<SERVICE>_PORT 覆盖，避开特权端口与彼此冲突。
+
+[[recipe]]
+id = "nginx"
+name = "Nginx Web 服务"
+description = "一键静态站点 / 反向代理，默认端口 8080，站点根在容器 HOME 随备份走"
+tags = "service,web,nginx"
+script = "nginx.sh"
+
+[[recipe]]
+id = "gitea"
+name = "Gitea 代码仓库"
+description = "轻量自托管 Git 服务，SQLite 零外部依赖，默认端口 3000"
+tags = "service,git,gitea"
+script = "gitea.sh"
+
+[[recipe]]
+id = "grafana"
+name = "Grafana 监控面板"
+description = "指标可视化面板，默认端口 3001，管理员密码可用 MOX_GRAFANA_ADMIN 覆盖"
+tags = "service,monitor,grafana"
+script = "grafana.sh"
+
+[[recipe]]
+id = "pihole"
+name = "Pi-hole DNS 过滤"
+description = "DNS 广告过滤，默认非特权端口 5353（53 需特权），数据随备份走"
+tags = "service,dns,pihole"
+script = "pihole.sh"
+
 [[recipe]]
 id = "fanbox"
 name = "专属锦囊"

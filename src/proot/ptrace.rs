@@ -220,6 +220,17 @@ pub mod sysnr {
     pub const CLONE: u64 = 220;
     /// clone3 —— 上游 v5.4.1 起显式支持；配合 TRACECLONE 直通即可。
     pub const CLONE3: u64 = 435;
+    /// unshare(unsigned long flags) —— aarch64/asm-generic 97，x86_64 272。
+    ///
+    /// 命名空间逃逸面：`unshare(CLONE_NEWUSER|CLONE_NEWNS|…)` 让 guest 脱离
+    /// 引擎的隔离视图（fake root / 路径绑定全部失效）。与 clone 不同，
+    /// unshare 不创建新进程、TRACEEVENT_CLONE 跟踪不到，必须显式拒绝。
+    pub const UNSHARE: u64 = 97;
+    /// setns(int fd, int nstype) —— aarch64/asm-generic 268，x86_64 308。
+    ///
+    /// 命名空间逃逸面：guest 打开 `/proc/<pid>/ns/*` 后 setns 即可跳进宿主
+    /// 或兄弟容器的命名空间；同样无新进程事件，必须显式拒绝。
+    pub const SETNS: u64 = 268;
     /// renameat2(int olddirfd, ..., int newdirfd, ..., unsigned int flags)
     /// —— 上游 v5.2.0 修复了 renameat2 的过滤缺失，此处完整纳入。
     pub const RENAMEAT2: u64 = 276;
@@ -403,6 +414,8 @@ pub mod sysnr {
             EXECVEAT => "execveat",
             PRCTL => "prctl",
             CLONE | CLONE3 => "clone",
+            UNSHARE => "unshare",
+            SETNS => "setns",
             LINK | LINKAT => "link",
             NAME_TO_HANDLE_AT => "name_to_handle_at",
             MOUNT => "mount",
@@ -433,8 +446,31 @@ pub enum Op {
     /// prctl：option 在 enter 的 arg0，需动态判定。仅 PR_GET_NO_NEW_PRIVS(39)
     /// 在 exit 伪装返回 1（引擎已设 no_new_privs）；其余 option 直通。
     PrctlDynamic,
+    /// 显式拒绝（命名空间逃逸面 unshare/setns）：enter 把 nr 换成 getpid
+    /// （无副作用替身，对齐上游 proot 的 PR_void），exit 强制返回 -EPERM
+    /// （对齐 Docker/Podman 默认 seccomp 策略）。合法 clone 带 CLONE_NEW*
+    /// 仍照常走 TRACECLONE，不受影响。
+    Deny,
     /// 直通（未拦截）——上游"未拦截即直通"语义。
     PassThrough,
+}
+
+/// 被拒绝 syscall 的返回值：-EPERM。
+///
+/// 抽成纯函数供 enter/exit 共用与单测钉死，避免运行时与测试各写一份魔数。
+fn deny_errno_ret() -> u64 {
+    (-(libc::EPERM as i64)) as u64
+}
+
+/// 被拒绝 syscall 的 enter 改写：换成无副作用的 getpid（内核必然成功，
+/// 返回值随后在 exit 停被 [`deny_errno_ret`] 覆盖为 -EPERM）。
+fn apply_deny_enter(regs: &mut Regs) {
+    regs.set_nr(sysnr::GETPID);
+}
+
+/// 被拒绝 syscall 的 exit 改写：强制返回 -EPERM。
+fn apply_deny_exit(regs: &mut Regs) {
+    regs.set_ret(deny_errno_ret());
 }
 
 /// 该 op 是否在 exit 停还原返回缓冲（getcwd 的 RestoreOnExit 与
@@ -545,8 +581,10 @@ pub(crate) fn to_internal_nr(nr: u64) -> Option<u64> {
         452 => FCHMODAT2,         // fchmodat2（内核 6.6 / glibc 2.39+）
         280 => UTIMENSAT,         // utimensat
         39 => GETPID,             // getpid
-        56 => CLONE,              // clone
+        56 => CLONE,              // clone（合法 CLONE_NEW* 用法照常跟踪，不拦）
         59 => EXECVE,             // execve
+        272 => UNSHARE,           // unshare（x86_64；命名空间逃逸面）
+        308 => SETNS,             // setns（x86_64；命名空间逃逸面）
         76 => TRUNCATE,           // truncate
         79 => GETCWD,             // getcwd
         80 => CHDIR,              // chdir
@@ -627,6 +665,8 @@ pub(crate) fn to_native_nr(internal: u64) -> u64 {
         UTIMENSAT => 280, // utimensat
         MMAP => 9,        // x86_64 mmap = 9（aarch64 222 恒等，见 not(x86_64) 分支）
         CLONE => 56,
+        UNSHARE => 272, // unshare（x86_64）
+        SETNS => 308,   // setns（x86_64）
         EXECVE => 59,
         TRUNCATE => 76,
         GETCWD => 79,
@@ -918,6 +958,20 @@ pub fn syscall_plan_internal(inr: u64) -> SyscallPlan {
         },
         // fstat/fchmod 无路径参数；clone/clone3 靠 TRACECLONE 跟踪，无需改参数。
         FSTAT | FCHMOD | CLONE | CLONE3 | sysnr::EXIT_GROUP => SyscallPlan::NONE,
+        // ===== 命名空间逃逸面：unshare/setns 必须显式拒绝 =====
+        // unshare(CLONE_NEWUSER/CLONE_NEWNS) 与 setns(nsfd) 都不产生新进程
+        // （TRACEEVENT_CLONE 跟踪不到），一旦直通，guest 即可脱离引擎的
+        // fake root / 路径绑定视图逃逸。计划表列入后：
+        // - ptrace 双停路径：enter 阉割 + exit 强制 -EPERM；
+        // - seccomp 路径：seccomp::intercepted_native_nrs 由本表派生，
+        //   两号自动进入 SECCOMP_RET_TRACE 集合，tracer 同样能看到并拒绝。
+        // 注意 clone/clone3 保持上面的 NONE（合法带 CLONE_NEW* 用法不误伤）。
+        UNSHARE | SETNS => SyscallPlan {
+            op: Op::Deny,
+            args: [None, None],
+            ret_buf_slot: None,
+            follow_paths: false,
+        },
         // ===== fake root 身份类 =====
         // enter 阉割系：setuid/gid 家族 + setgroups + fchown（fd 形无路径）。
         SETREGID | SETGID | SETREUID | SETUID | SETRESUID | SETRESGID | SETGROUPS | FCHOWN => {
@@ -1297,6 +1351,12 @@ pub struct Tracer {
     /// prctl(PR_GET_NO_NEW_PRIVS) 的 per-tracee 待处理标记（enter 写、exit 消费）。
     /// 只有 option=39 的调用入集，exit 停据此把返回值压成 1。
     prctl_nnp: std::cell::RefCell<std::collections::HashSet<libc::pid_t>>,
+    /// per-tracee 的「被拒绝 syscall」待处理标记（enter 写入，exit 消费）。
+    ///
+    /// 仅 Op::Deny（unshare/setns 命名空间逃逸面）使用：enter 把 nr 换成
+    /// getpid 后记录 pid，exit 停据此把返回值强制改成 -EPERM。独立于
+    /// `neutered`——后者受 fake_root 开关门控，而安全拒绝必须无条件生效。
+    denied: std::cell::RefCell<std::collections::HashSet<libc::pid_t>>,
     /// per-tracee 的 fake root 待处理记录（enter 阶段写入，exit 阶段消费）。
     ///
     /// - `FakeRootEnter` 类（setuid/chown 系）：记录原 syscall 号，nr 已换成
@@ -1410,6 +1470,7 @@ impl Tracer {
         Tracer {
             rules,
             prctl_nnp: std::cell::RefCell::new(std::collections::HashSet::new()),
+            denied: std::cell::RefCell::new(std::collections::HashSet::new()),
             neutered: std::cell::RefCell::new(std::collections::HashMap::new()),
             exit_bufs: std::cell::RefCell::new(std::collections::HashMap::new()),
             scratch: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2510,6 +2571,7 @@ impl Tracer {
                 tracees.remove(&pid);
                 in_syscall.remove(&pid);
                 self.neutered.borrow_mut().remove(&pid);
+                self.denied.borrow_mut().remove(&pid);
                 self.prctl_nnp.borrow_mut().remove(&pid);
                 self.exit_bufs.borrow_mut().remove(&pid);
                 self.scratch.borrow_mut().remove(&pid);
@@ -2528,6 +2590,7 @@ impl Tracer {
                 tracees.remove(&pid);
                 in_syscall.remove(&pid);
                 self.neutered.borrow_mut().remove(&pid);
+                self.denied.borrow_mut().remove(&pid);
                 self.prctl_nnp.borrow_mut().remove(&pid);
                 self.exit_bufs.borrow_mut().remove(&pid);
                 self.scratch.borrow_mut().remove(&pid);
@@ -2809,11 +2872,15 @@ impl Tracer {
                             }
                             // 出口处理场景：getcwd/readlinkat 反向还原（ret_buf_slot）、
                             // fake root 出口伪装与 setuid 系强制返 0（FakeRootExit/
-                            // FakeRootEnter 改写后需 exit 把返回值压成 0）。
+                            // FakeRootEnter 改写后需 exit 把返回值压成 0）、
+                            // 命名空间拒绝的 -EPERM（Op::Deny 改号后需 exit 压返回值）。
                             let needs_exit = plan.ret_buf_slot.is_some()
                                 || matches!(
                                     plan.op,
-                                    Op::FakeRootExit | Op::FakeRootEnter | Op::PrctlDynamic
+                                    Op::FakeRootExit
+                                        | Op::FakeRootEnter
+                                        | Op::PrctlDynamic
+                                        | Op::Deny
                                 );
                             self.handle_syscall_stop(pid, true)?;
                             in_syscall.insert(pid, true);
@@ -2989,6 +3056,21 @@ impl Tracer {
                         self.set_regs(pid, &regs, entering)?;
                     }
                 }
+                Op::Deny => {
+                    // unshare/setns 命名空间逃逸面：tracer 在这里亲眼看到
+                    // 原号（此时 regs 尚未改写），记录后用无副作用的 getpid
+                    // 顶替执行；exit 停把返回值强制改成 -EPERM（见下）。
+                    let internal = to_internal_nr(regs.nr()).unwrap_or(0);
+                    dbg_log!(
+                        "[dbg] pid={} 拒绝命名空间逃逸 syscall {}（原号 {}）",
+                        pid,
+                        sysnr::name(internal),
+                        regs.nr()
+                    );
+                    self.denied.borrow_mut().insert(pid);
+                    apply_deny_enter(&mut regs);
+                    self.set_regs(pid, &regs, entering)?;
+                }
                 Op::RewriteOnEnter | Op::RewriteEnterRestoreExit => {
                     // EXECVE/EXECVEAT 特判：动态 ELF 必须走「显式解释器
                     // 调用」——只翻 path 的话内核按 PT_INTERP 在宿主命名
@@ -3029,6 +3111,14 @@ impl Tracer {
             }
         } else {
             // ===== syscall exit =====
+            // 被拒绝的 unshare/setns：enter 已把 nr 换成 getpid 并留下标记，
+            // 这里先把返回值压成 -EPERM 再返回——必须先于 fake root / prctl
+            // 分支（二者互不重叠，但顺序明确可防止将来改号时串味）。
+            if self.denied.borrow_mut().remove(&pid) {
+                apply_deny_exit(&mut regs);
+                self.set_regs(pid, &regs, entering)?;
+                return Ok(());
+            }
             // prctl(PR_GET_NO_NEW_PRIVS)：引擎已设 no_new_privs，如实返回 1，
             // 避免 sudo-rs 误判可提权。enter 未入集的 prctl 不在此处理。
             let prctl_nnp = self.prctl_nnp.borrow_mut().remove(&pid);
@@ -3437,6 +3527,69 @@ mod tests {
             })
         );
         assert_eq!(p.args[1], None);
+    }
+
+    /// 安全回归：命名空间逃逸面 unshare/setns 必须被拦截表显式拒绝。
+    /// 旧实现两者完全缺席 → syscall_plan 返回 NONE → ptrace 与 seccomp
+    /// 双双直通，guest 可 unshare(CLONE_NEWUSER) / setns() 逃逸隔离。
+    #[test]
+    fn plan_unshare_setns_denied() {
+        // 号表经 /usr/include/asm-generic/unistd.h 核实（97/268），
+        // 不是想当然的 62/63。经函数往返取值，避免 clippy 判常量断言恒真。
+        let unshare = to_internal_nr(to_native_nr(sysnr::UNSHARE)).expect("unshare 号映射");
+        let setns = to_internal_nr(to_native_nr(sysnr::SETNS)).expect("setns 号映射");
+        assert_eq!(unshare, 97);
+        assert_eq!(setns, 268);
+        assert_eq!(sysnr::name(unshare), "unshare");
+        assert_eq!(sysnr::name(setns), "setns");
+        for inr in [sysnr::UNSHARE, sysnr::SETNS] {
+            let p = syscall_plan_internal(inr);
+            assert_eq!(p.op, Op::Deny, "内部号 {} 必须拒绝", inr);
+            assert_ne!(p, SyscallPlan::NONE, "绝不能回退到 NONE 直通");
+            assert_ne!(p.op, Op::PassThrough);
+            // 平台原生号（aarch64 恒等，x86_64 走映射）必须命中同一计划，
+            // 这是 tracer 在 enter 停实际查的那条路径。
+            let native = to_native_nr(inr);
+            assert_eq!(
+                syscall_plan(native),
+                p,
+                "原生号 {} 必须命中同一拒绝计划",
+                native
+            );
+        }
+        // 合法 clone（含带 CLONE_NEW* 的线程/进程创建）不误伤：
+        // 计划仍为 NONE，靠 TRACECLONE 跟踪而不是拒绝。
+        assert_eq!(syscall_plan_internal(sysnr::CLONE).op, Op::PassThrough);
+        assert_eq!(syscall_plan_internal(sysnr::CLONE3).op, Op::PassThrough);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn plan_unshare_setns_native_x86_64() {
+        assert_eq!(to_internal_nr(272), Some(sysnr::UNSHARE));
+        assert_eq!(to_internal_nr(308), Some(sysnr::SETNS));
+        assert_eq!(syscall_plan(272).op, Op::Deny);
+        assert_eq!(syscall_plan(308).op, Op::Deny);
+        assert_eq!(to_native_nr(sysnr::UNSHARE), 272);
+        assert_eq!(to_native_nr(sysnr::SETNS), 308);
+        // x86_64 56 是 clone，绝不能被误认成 aarch64 的 openat(56)。
+        assert_eq!(to_internal_nr(56), Some(sysnr::CLONE));
+    }
+
+    /// 拒绝动作的寄存器级证据：enter 把原号换成无副作用的 getpid，
+    /// exit 把返回值压成 -EPERM。两步合起来证明 namespace syscall
+    /// 不会真正执行，且调用方收到明确的权限错误（而非静默成功）。
+    #[test]
+    fn deny_enter_exit_register_effect() {
+        for inr in [sysnr::UNSHARE, sysnr::SETNS] {
+            let mut regs = Regs::default();
+            regs.x[8] = to_native_nr(inr);
+            apply_deny_enter(&mut regs);
+            assert_eq!(regs.nr(), to_native_nr(sysnr::GETPID));
+            assert_ne!(regs.nr(), to_native_nr(inr));
+            apply_deny_exit(&mut regs);
+            assert_eq!(regs.ret() as i64, -(libc::EPERM as i64));
+        }
     }
 
     /// renameat2：双路径槽（1/3），各带 dirfd（0/2）——上游 v5.2.0 修复的覆盖点。

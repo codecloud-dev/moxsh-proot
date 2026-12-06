@@ -122,7 +122,7 @@ mox-proot 是 **MoX 工具系列**的基础设施组件：mox-proot 终端里的
 | :--- | :--- | :--- |
 | 0.2.0 | `mx:` 短链系统（`mx:alpine` 即装即进）、落盘启动器（装了 kali 输 `kali` 就进）、容器内中文环境（locale/字体/输入法）、容器内控制台、base64 短命令 + 国内外自动分流 | 进行中 |
 | 0.3.0 | 配方系统（`mx:xfce` 一键桌面，XFCE/LXQt/KDE/MATE + VNC 双通道） | 引擎已实现，TUI 入口已接通 |
-| 0.4.0 | TUI 控制台（ratatui 全功能面板） | 已实现（0.9.0 随 `mox-proot-tui` 交付） |
+| 0.4.0 | TUI 控制台（ratatui 全功能面板） | 已实现（0.10.0 随 `mox-proot-tui` 交付） |
 | 1.0.0 | 短链/配方/TUI 全齐的首个正式版 | 规划中 |
 
 完整决策记录见 [docs/roadmap.md](docs/roadmap.md)。

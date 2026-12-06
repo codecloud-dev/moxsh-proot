@@ -288,7 +288,7 @@
   ✔ /…/bin/mox-proot 就绪                <-- 收尾自检（T5 新增）
   ✔ /…/bin/mox-proot-distro 就绪
   ✔ /…/bin/mox 就绪
-  ✔ 引擎自检通过：mox-proot 0.9.0
+  ✔ 引擎自检通过：mox-proot 0.10.0
   ... 用法速查（含三件套 / versions / --version 提示）
 ```
 

@@ -183,7 +183,7 @@ mod tests {
             platform: "linux",
             arch: "x86_64",
             client: "mox-proot",
-            client_version: "0.9.0",
+            client_version: "0.10.0",
         }
     }
 
@@ -192,7 +192,7 @@ mod tests {
         let j = claim().canonical_json();
         assert_eq!(
             j,
-            r#"{"device_id":"0123456789abcdef0123456789abcdef","platform":"linux","arch":"x86_64","client":"mox-proot","client_version":"0.9.0"}"#
+            r#"{"device_id":"0123456789abcdef0123456789abcdef","platform":"linux","arch":"x86_64","client":"mox-proot","client_version":"0.10.0"}"#
         );
         for forbidden in [
             "host", "user", "mac", "imei", "serial", "ip", "path", "ua", "email",

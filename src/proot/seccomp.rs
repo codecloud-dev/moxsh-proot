@@ -229,6 +229,23 @@ mod tests {
         assert_eq!(f[f.len() - 1].k, SECCOMP_RET_TRACE);
     }
 
+    /// 安全回归：unshare/setns 必须从 syscall_plan 派生进 SECCOMP_RET_TRACE
+    /// 集合。否则 seccomp 模式下 tracer 收不到事件，命名空间逃逸静默直通。
+    #[test]
+    fn filter_traces_namespace_escapes() {
+        use crate::proot::ptrace::{sysnr, to_native_nr};
+        let v = intercepted_native_nrs();
+        for inr in [sysnr::UNSHARE, sysnr::SETNS] {
+            let native = to_native_nr(inr) as u32;
+            assert!(
+                v.contains(&native),
+                "命名空间 syscall {}（原生号 {}）必须进入 seccomp TRACE 集合",
+                inr,
+                native
+            );
+        }
+    }
+
     #[test]
     fn filter_jt_targets_trace() {
         // 验证跳转偏移公式：每条 JEQ 命中时落点都必须是 RET TRACE（末条）。

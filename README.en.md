@@ -116,7 +116,7 @@ mox-proot is the infrastructure piece of the **MoX tool series**: the "PRoot dis
 | :--- | :--- | :--- |
 | 0.2.0 | `mx:` shortlinks (`mx:alpine` installs on demand), on-disk launchers (type `kali` to enter), in-container Chinese environment (locale/fonts/IME), in-container console, base64 short command + CN/global auto-routing | In progress |
 | 0.3.0 | Recipe system (`mx:xfce` one-command desktops: XFCE/LXQt/KDE/MATE + dual VNC channels) | Planned |
-| 0.4.0 | TUI console (ratatui full-featured panel) | Implemented (v0.9.0 via `mox-proot-tui`) |
+| 0.4.0 | TUI console (ratatui full-featured panel) | Implemented (v0.10.0 via `mox-proot-tui`) |
 | 1.0.0 | First stable release with shortlinks/recipes/TUI all in | Planned |
 
 Full decision log: [docs/roadmap.md](docs/roadmap.md).

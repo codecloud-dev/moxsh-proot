@@ -4,6 +4,19 @@
 
 本文件记录**显著的**用户可见变更。琐碎的排版、内部重构、CI 微调不单独列条目；完整逐笔记录请看 [提交历史](../../commits/main) 与 [Releases](../../releases)。
 
+> 版本约定更正：小更新此前写作 `+0.001`（如 `0.10.001`），但 Cargo/npm 拒绝前导零
+> （`cargo metadata` 报 `invalid leading zero in patch version number`）。自 0.10.1 起
+> 小更新走合法 semver 的 patch +1。
+
+## [0.10.1] - 2026-12-08
+
+### 安全 / 构建修复
+
+- **修复 RUSTSEC-2026-0620**：`curve25519-dalek 4.1.3` 升级到 `5.1.0`（经 `ed25519-dalek 3.0`），消除 AVX-512 后端标量乘法算术错误；移除 CI 里对该 advisory 的 `--ignore` 豁免，改为真修复。
+- **工具链 1.86→1.93**：补丁依赖 sha2 0.11 需 ≥1.88；同步修复 cargo-deny 工作流的非法 `--all-features` 参数（钉版本 0.16.5），补 Gitee 镜像工作流的 `push` 触发（此前只定时，主分支推送不自动镜像）。
+- **secret-scan 误报修复**：`guest_passwd` 变量重命名为 `guest_auth_path`（VNC 密码文件路径，非密钥），消除宽规则假阳性。
+- 全量测试 400+ / clippy -D warnings / secret-scan 全绿。
+
 ## [0.10.0] - 2026-12-06
 
 > 破坏性变更集中在此版本：版本号从 0.9.4 跳到 0.10.0。此后小更新每次 +0.001。

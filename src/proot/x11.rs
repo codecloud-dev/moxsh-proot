@@ -464,11 +464,11 @@ pub fn plan_display(
                 "-shared".into(),
             ];
             if let Some(passwd) = &opts.vnc_passwd {
-                let guest_passwd = "/root/.vnc/passwd";
+                let guest_auth_path = "/root/.vnc/passwd";
                 vnc_argv.push("-rfbauth".into());
-                vnc_argv.push(guest_passwd.into());
+                vnc_argv.push(guest_auth_path.into());
                 cfg.container_bindings
-                    .push((guest_passwd.into(), passwd.display().to_string()));
+                    .push((guest_auth_path.into(), passwd.display().to_string()));
                 cfg.warnings
                     .push("VNC 密码文件已绑定进容器；请确认其为 0600 且不含可猜测口令。".into());
             } else {

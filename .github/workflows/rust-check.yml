@@ -37,11 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # 与 mox-proot-terminal 内核一致：钉死 1.86.0（sandbox 与 CI 同版本，避免本地过、CI 挂）
-      - name: 安装工具链（1.86.0）
+      # 与 mox-proot-terminal 内核一致：钉死 1.93.0（sandbox 与 CI 同版本，避免本地过、CI 挂）
+      - name: 安装工具链（1.93.0）
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.86.0"
+          toolchain: "1.93.0"
       - uses: Swatinem/rust-cache@v2
       - name: cargo test（lib + bins + 集成）
         run: cargo test
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.86.0"
+          toolchain: "1.93.0"
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: cargo clippy（-D warnings）
@@ -64,15 +64,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # audit 是独立工具（不参与构建），用预编译二进制安装，
-      # 避免受项目钉死的 1.86.0 工具链限制（新版 cargo-audit 需更高 rustc）
+      # 避免受项目钉死的 1.93.0 工具链限制（新版 cargo-audit 需更高 rustc）
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
       - name: cargo audit
-        # RUSTSEC-2026-0620 仅影响 curve25519-dalek 的 AVX-512 后端（需 nightly +
-        # avx512ifma/avx512vl）；本项目 CI 用 stable、Android 目标 aarch64，官方
-        # workaround「compile on stable」即不受影响。精确豁免这一条，其余一律放行失败。
-        run: cargo audit --ignore RUSTSEC-2026-0620
+        # RUSTSEC-2026-0620 已通过升级 ed25519-dalek 3.0 / curve25519-dalek 5.1
+        # 真正修复，不再豁免任何 advisory。
+        run: cargo audit
 
   deny:
     name: 依赖策略检查（cargo-deny）
@@ -81,9 +80,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          # 钉版本：cargo-deny 的 CLI 参数随版本变化，避免 latest 漂移导致 CI 假红。
+          tool: cargo-deny@0.16.5
       - name: cargo deny check（锁定 Cargo.lock）
-        run: cargo deny check --all-features --locked
+        # `--all-features` 从未是 cargo-deny check 的合法参数（那是 clippy 的），
+        # 新版直接报 unexpected argument；依赖策略检查只看锁定的 Cargo.lock。
+        run: cargo deny check --locked
 
   ndk-cross:
     name: Android aarch64 交叉编译检查
@@ -92,7 +94,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.86.0"
+          toolchain: "1.93.0"
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       # 直下官方 NDK zip（r26b 即 26.1.10909125），不依赖 runner 预装

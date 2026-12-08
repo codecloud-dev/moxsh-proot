@@ -78,6 +78,16 @@ pub fn run_native(args: &[String]) -> i32 {
             return launch_sibling_tui();
         }
     }
+    // display（容器 X11 画面回传宿主 GUI）：独立子命令，不进 proot 参数解析。
+    // plan 纯生成不执行；attach 才 spawn 宿主转发进程；detach 回收。
+    // 与 tui/login 同级，默认构建即提供（零新依赖）。
+    if args
+        .first()
+        .map(|s| s.as_str() == "display")
+        .unwrap_or(false)
+    {
+        return crate::proot::x11::run_display_cli(&args[1..]);
+    }
     // login（设备码授权扫码绑定）默认构建即提供。
     // 设备码模块只依赖 curl，不受 tui feature 门禁限制。
     if args.first().map(|s| s.as_str() == "login").unwrap_or(false) {
@@ -838,6 +848,7 @@ fn print_usage(w: &mut dyn std::io::Write) {
            --version | -V       打印引擎版本（stdout，退出 0）\n\
            login                设备码扫码绑定（需网络）\n\
            tui                  打开图形控制台\n\
+           display plan|attach|detach  容器 X11 画面回传宿主 GUI（--backend host|vnc|novnc）\n\
            mx:<名字> [-- 命令]  从短链解析 rootfs，未装自动装后启动\n\
          \n\
          示例：\n\

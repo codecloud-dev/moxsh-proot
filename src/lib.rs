@@ -26,6 +26,7 @@ use std::os::raw::{c_char, c_int};
 //   0 成功 | -1 参数非法 | -2 rootfs 不存在 | -3 发行版未知 | -4 已安装
 //   -5 未安装 | -6 需要下载缓存 | -7 SHA-256 校验失败 | -8 解压失败
 //   -9 IO 错误 | -10 缓冲区不足 | -11 ptrace 失败
+//   -12 不支持架构 | -13 display 配置错误 | -14 MFP 保留插槽名（ERR_RESERVED_SLOT）
 //
 // 字符串返回统一采用"调用方缓冲 + 容量"模式（与 mox_proot_copy_cells 一致）：
 // 返回正数=写入长度（不含 NUL）；0=缓冲区不足（调用方应扩容重试）；
@@ -321,6 +322,60 @@ pub unsafe extern "C" fn mox_proot_restore(
     })
 }
 
+/// 生成容器 X11 显示转发计划 JSON（**只生成、不执行**），供宿主 Kotlin App
+/// 经 C-ABI 取到配置后自行连接 VNC/WebView 或调用 capture。
+///
+/// - `rootfs`/`backend` 必填（`backend` = `host` | `vnc` | `novnc`）；
+/// - `display` 可为 null（默认 `:0`）；`vnc_port`/`http_port` ≤0 或超 u16
+///   时分别回落默认 5900/36080；
+/// - 输出 JSON 走 `write_cstr_buf` 约定（正数=长度含 NUL，0=缓冲不足，
+///   负数=错误码）。JSON 字段见 `proot::x11::render_plan_json`。
+///
+/// 错误码：`-1` 参数非法 / `-13` display 配置错误 / `-14` MFP 保留插槽名。
+///
+/// # Safety
+/// `rootfs`/`backend` 必须指向合法 NUL 结尾 UTF-8 字符串；`display` 可为 null；
+/// `out_buf` 指向至少 `cap` 字节可写内存（可 null，仅探测所需长度）。
+#[no_mangle]
+pub unsafe extern "C" fn mox_proot_display_plan(
+    rootfs: *const c_char,
+    backend: *const c_char,
+    display: *const c_char,
+    vnc_port: c_int,
+    http_port: c_int,
+    out_buf: *mut c_char,
+    cap: usize,
+) -> c_int {
+    // FFI panic 屏障：配置解析虽是纯逻辑，整条 C 边界统一兜底 -99。
+    ffi_guard(move || unsafe {
+        let (Some(root), Some(be)) = (read_opt_cstr(rootfs), read_opt_cstr(backend)) else {
+            return -1;
+        };
+        let Ok(be) = proot::x11::DisplayBackend::parse(&be) else {
+            return -13;
+        };
+        let opts = proot::x11::DisplayOptions {
+            display: read_opt_cstr(display).unwrap_or_else(|| ":0".to_string()),
+            vnc_port: if vnc_port > 0 {
+                u16::try_from(vnc_port).unwrap_or(5900)
+            } else {
+                5900
+            },
+            http_port: if http_port > 0 {
+                u16::try_from(http_port).unwrap_or(36080)
+            } else {
+                36080
+            },
+            ..Default::default()
+        };
+        match proot::x11::plan_display(std::path::Path::new(&root), be, &opts) {
+            Ok(cfg) => write_cstr_buf(out_buf, cap, &proot::x11::render_plan_json(&cfg)),
+            Err(proot::x11::DisplayError::ReservedName(_)) => -14,
+            Err(_) => -13,
+        }
+    })
+}
+
 /// 路径翻译自检：运行内置用例，返回通过数。
 /// 等于 `proot::TRANSLATE_SELFTEST_TOTAL`（14）即全部通过，供宿主启动自检。
 #[no_mangle]
@@ -345,5 +400,62 @@ mod tests {
     fn cabi_translate_selftest_code_matches() {
         let code = super::mox_proot_translate_selftest();
         assert_eq!(code, proot::TRANSLATE_SELFTEST_TOTAL as c_int);
+    }
+
+    /// display C-ABI：生成 JSON 计划（不执行进程），并校验缓冲探测/错误码。
+    #[test]
+    fn cabi_display_plan_returns_json() {
+        use std::ffi::{CStr, CString};
+
+        let dir = std::env::temp_dir().join(format!("mox-cabi-display-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let root = CString::new(dir.to_str().unwrap()).unwrap();
+        let backend = CString::new("vnc").unwrap();
+        let mut buf = vec![0 as std::os::raw::c_char; 4096];
+        let n = unsafe {
+            super::mox_proot_display_plan(
+                root.as_ptr(),
+                backend.as_ptr(),
+                std::ptr::null(),
+                5900,
+                36080,
+                buf.as_mut_ptr(),
+                buf.len(),
+            )
+        };
+        assert!(n > 0, "应返回 JSON 长度，实得 {}", n);
+        let text = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert!(text.contains("\"backend\":\"vnc\""), "{}", text);
+        assert!(text.contains("DISPLAY"), "{}", text);
+
+        // 缓冲不足探测：null + cap=0 返回 0（要求调用方扩容）。
+        let probe = unsafe {
+            super::mox_proot_display_plan(
+                root.as_ptr(),
+                backend.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(probe, 0);
+
+        // 非法后端：-13。
+        let bad = CString::new("wayland").unwrap();
+        let code = unsafe {
+            super::mox_proot_display_plan(
+                root.as_ptr(),
+                bad.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                buf.as_mut_ptr(),
+                buf.len(),
+            )
+        };
+        assert_eq!(code, -13);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

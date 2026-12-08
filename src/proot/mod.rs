@@ -21,6 +21,7 @@
 //! - [`policy`]：平台策略判定（io_uring 禁用、跨进程访问拒绝、/dev 白名单、resolve flags、静态探测）
 //! - [`script`]：内嵌脚本运行时（Python/Lua 钩子：探测→发现→组装 guest 命令）
 //! - [`cli`]：`proot` / `proot-distro` 等价 CLI（脚本兼容层）
+//! - [`x11`]：容器 X11 画面回传宿主 GUI（host/vnc/novnc 三后端，MFP session-backend 可替换）
 //!
 //! 本模块错误类型按 `thiserror` 的展开风格**手写** `Display`/`Error` 实现——
 //! 约束见 Cargo.toml：本阶段仅允许新增 `tar`/`flate2` 两个依赖，不引入 thiserror。
@@ -89,6 +90,9 @@ pub mod translate;
 /// 仅 `tui` feature 启用，不污染 Android NDK 构建。
 #[cfg(feature = "tui")]
 pub mod tui;
+/// 容器 X11 画面回传宿主 GUI：host/vnc/novnc 三种后端策略，生成环境变量/
+/// 绑定/转发命令，MFP `session-backend` 可替换插槽（见 docs/x11-display.md）。
+pub mod x11;
 
 use std::fmt;
 use std::path::{Path, PathBuf};

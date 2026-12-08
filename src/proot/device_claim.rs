@@ -183,17 +183,19 @@ mod tests {
             platform: "linux",
             arch: "x86_64",
             client: "mox-proot",
-            client_version: "0.10.0",
+            client_version: VERSION,
         }
     }
 
     #[test]
     fn canonical_json_is_fixed_order_and_has_no_private_fields() {
         let j = claim().canonical_json();
-        assert_eq!(
-            j,
-            r#"{"device_id":"0123456789abcdef0123456789abcdef","platform":"linux","arch":"x86_64","client":"mox-proot","client_version":"0.10.0"}"#
+        // 用同一个 VERSION 常量拼期望值，杜绝 Cargo.toml bump 后测试里的版本漂移。
+        let expected = format!(
+            r#"{{"device_id":"0123456789abcdef0123456789abcdef","platform":"linux","arch":"x86_64","client":"mox-proot","client_version":"{}"}}"#,
+            VERSION
         );
+        assert_eq!(j, expected);
         for forbidden in [
             "host", "user", "mac", "imei", "serial", "ip", "path", "ua", "email",
         ] {

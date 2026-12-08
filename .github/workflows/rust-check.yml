@@ -80,12 +80,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
         with:
-          # 钉版本：cargo-deny 的 CLI 参数随版本变化，避免 latest 漂移导致 CI 假红。
-          tool: cargo-deny@0.16.5
+          tool: cargo-deny@0.21.0
       - name: cargo deny check（锁定 Cargo.lock）
         # `--all-features` 从未是 cargo-deny check 的合法参数（那是 clippy 的），
         # 新版直接报 unexpected argument；依赖策略检查只看锁定的 Cargo.lock。
-        run: cargo deny check --locked
+        run: cargo deny check
 
   ndk-cross:
     name: Android aarch64 交叉编译检查

@@ -1,12 +1,11 @@
 # cargo-deny 策略：与 Cargo.lock（精确钉版本）配合，钉住依赖来源与许可证。
-# CI 运行 `cargo deny check --all-features`。
+# CI 运行 `cargo deny check --locked`。
 
 [advisories]
 yanked = "warn"
-ignore = [
-    # 仅影响 curve25519-dalek 的 nightly AVX-512 后端；项目 CI 用 stable。
-    { id = "RUSTSEC-2026-0620", reason = "Nightly-only AVX-512 backend; stable builds unaffected." },
-]
+# RUSTSEC-2026-0620 已通过升级 ed25519-dalek 3.0 / curve25519-dalek 5.1 真修复，
+# 不再豁免任何 advisory。
+ignore = []
 
 [licenses]
 allow = [

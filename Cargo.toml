@@ -35,7 +35,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] 
 
 # 构建脚本依赖：cc 用于在 Android 目标下把 c/proot_bridge.c 编入 cdylib（见 build.rs）。
 [build-dependencies]
-cc = "=1.11.2"
+cc = "=1.13.0"
 
 [features]
 # 默认不含 TUI：引擎 cdylib 与 `mox-proot`/`mox-proot-distro` 保持零额外依赖。

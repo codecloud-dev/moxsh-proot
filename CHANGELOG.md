@@ -8,6 +8,13 @@
 > （`cargo metadata` 报 `invalid leading zero in patch version number`）。自 0.10.1 起
 > 小更新走合法 semver 的 patch +1。
 
+## [0.10.2] - 2026-12-10
+
+### 新增
+
+- **MFP 可替换插槽表 `proot::plugin_slots`**：官方 `session-backend:x11` 等内置能力作为 `bundle.official` 默认实现进入同一张可逆表；第三方用 `provide()` 覆盖，`revoke(owner)` 后入先出恢复。`kernel.*` 不保留，唯一不可替换的是 `market.official` 市场信任锚。与 moxsh-terminal FabricRuntime 和 moxsh-plugins 目录策略同源。
+- 新增 4 条 Rust 单测：信任锚判定、官方实现替换/恢复、多重覆盖 LIFO、市场插槽拒绝覆盖。
+
 ## [0.10.1] - 2026-12-08
 
 ### 安全 / 构建修复

@@ -55,6 +55,9 @@ pub mod net;
 pub mod palette;
 /// 路径语义补全：inotify watch 路径翻译/事件回翻、mmap/O_PATH 可行性判定。
 pub mod path_semantics;
+/// MFP v1 可替换插槽：官方 session-backend 与第三方插件共用同一张可逆表；
+/// 唯一不可替换的是官方市场信任锚 `market.official`。
+pub mod plugin_slots;
 /// 平台策略判定：io_uring 禁用、跨进程访问拒绝、/dev 白名单、resolve flags、静态探测。
 pub mod policy;
 /// 端口转发助手：探测容器服务端口 + 生成手机本地访问地址（PRoot 共享网络栈，

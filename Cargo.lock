@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "mox-proot"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "cc",
  "crossterm 0.28.1",

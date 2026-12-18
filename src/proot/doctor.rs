@@ -222,6 +222,29 @@ fn check_shell() -> Check {
     }
 }
 
+/// MFP 插槽模型自检：唯一信任锚必须保留，官方默认能力必须可替换。
+/// 这防止某次改动又把 `kernel.*` 变成保留命名空间，导致 dsh 式替换失效。
+fn check_plugin_trust() -> Check {
+    use crate::proot::plugin_slots;
+    let anchor = plugin_slots::is_reserved_slot(plugin_slots::OFFICIAL_MARKET_SLOT);
+    let official_replaceable = !plugin_slots::is_reserved_slot("session-backend:x11");
+    let kernel_replaceable = !plugin_slots::is_reserved_slot("kernel.renderer");
+    let ok = anchor && official_replaceable && kernel_replaceable;
+    Check {
+        name: "MFP 插槽信任模型",
+        status: if ok { CheckStatus::Ok } else { CheckStatus::Fail },
+        detail: format!(
+            "market.official 保留={} · 官方默认能力可替换={} · kernel.* 可替换={}",
+            anchor, official_replaceable, kernel_replaceable
+        ),
+        fix: if ok {
+            None
+        } else {
+            Some("只允许 market.official 作为信任锚；kernel.* 与官方 bundle 插槽必须可替换")
+        },
+    }
+}
+
 /// 执行全部检查，返回报告文本（可直接贴 issue）。
 pub fn run(root: &Path) -> String {
     let checks = [
@@ -231,6 +254,7 @@ pub fn run(root: &Path) -> String {
         check_binfmt(),
         check_rootfs(root),
         check_shell(),
+        check_plugin_trust(),
     ];
     let mut out = String::from("# mox-proot doctor 体检报告\n\n");
     for c in &checks {
@@ -289,5 +313,14 @@ mod tests {
         let c = check_shell();
         assert!(!c.name.is_empty());
         assert!(!c.detail.is_empty());
+    }
+
+    #[test]
+    fn doctor_reports_trust_anchor_and_replaceable_official_slots() {
+        let c = check_plugin_trust();
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.detail.contains("kernel.* 可替换=true"));
+        let report = run(Path::new("/nonexistent-mox-proot-root"));
+        assert!(report.contains("MFP 插槽信任模型"));
     }
 }

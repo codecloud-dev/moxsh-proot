@@ -8,6 +8,13 @@
 > （`cargo metadata` 报 `invalid leading zero in patch version number`）。自 0.10.1 起
 > 小更新走合法 semver 的 patch +1。
 
+## [0.10.3] - 2026-12-12
+
+### 新增
+
+- `doctor` 增加 **MFP 插槽信任模型** 自检：确认 `market.official` 仍是唯一不可替换信任锚，同时确认官方 `session-backend:x11` 与 `kernel.*` 都能被第三方替换。避免后续改动又把官方默认能力变成特权内核。
+- 新增对应单测，报告可直接贴 issue。
+
 ## [0.10.2] - 2026-12-10
 
 ### 新增

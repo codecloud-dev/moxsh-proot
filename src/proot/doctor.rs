@@ -245,6 +245,50 @@ fn check_plugin_trust() -> Check {
     }
 }
 
+/// 运行环境 bootstrap 来源自检：确认宿主 $PREFIX 使用 moxsh 自研包，
+/// 而非体积大、国内下载易失败、Android 10+ 私有目录 noexec 下易残留的 Termux 官方包。
+/// 自研包在 $PREFIX/etc/moxsh-release 写入 MOXSH_BOOTSTRAP=1 标记（见终端 1.3.0）。
+fn check_bootstrap_source() -> Check {
+    let prefix = env::var("PREFIX").unwrap_or_default();
+    if prefix.is_empty() {
+        return Check {
+            name: "运行环境来源",
+            status: CheckStatus::Unknown,
+            detail: "未设置 PREFIX（非 shell 内运行），跳过".into(),
+            fix: None,
+        };
+    }
+    let release = Path::new(&prefix).join("etc/moxsh-release");
+    match fs::read_to_string(&release) {
+        Ok(text) if text.contains("MOXSH_BOOTSTRAP=1") => {
+            let ver = text.lines()
+                .find_map(|l| l.strip_prefix("MOXSH_VERSION="))
+                .unwrap_or("未知");
+            let src = text.lines()
+                .find_map(|l| l.strip_prefix("BUILD_SOURCE="))
+                .unwrap_or("未知");
+            Check {
+                name: "运行环境来源",
+                status: CheckStatus::Ok,
+                detail: format!("自研 bootstrap v{}（来源 {}，非 Termux 官方包）", ver, src),
+                fix: None,
+            }
+        }
+        Ok(_) => Check {
+            name: "运行环境来源",
+            status: CheckStatus::Warn,
+            detail: "检测到 $PREFIX 但无自研标记，可能是旧 Termux 官方包".into(),
+            fix: Some("升级 moxsh-terminal 到 1.3.0+ 以使用纯自研 bootstrap（体积小、国内源、noexec 根治）"),
+        },
+        Err(_) => Check {
+            name: "运行环境来源",
+            status: CheckStatus::Warn,
+            detail: format!("未找到自研标记 {}", release.display()).into(),
+            fix: Some("确认运行环境已由 moxsh-terminal 1.3.0+ 初始化"),
+        },
+    }
+}
+
 /// 执行全部检查，返回报告文本（可直接贴 issue）。
 pub fn run(root: &Path) -> String {
     let checks = [
@@ -255,6 +299,7 @@ pub fn run(root: &Path) -> String {
         check_rootfs(root),
         check_shell(),
         check_plugin_trust(),
+        check_bootstrap_source(),
     ];
     let mut out = String::from("# mox-proot doctor 体检报告\n\n");
     for c in &checks {
@@ -322,5 +367,17 @@ mod tests {
         assert!(c.detail.contains("kernel.* 可替换=true"));
         let report = run(Path::new("/nonexistent-mox-proot-root"));
         assert!(report.contains("MFP 插槽信任模型"));
+    }
+
+    #[test]
+    fn doctor_reports_bootstrap_source_check() {
+        // 运行环境来源检查必须出现在报告中（未设 PREFIX 时为 Unknown，不误报 Fail）。
+        let report = run(Path::new("/nonexistent-mox-proot-root"));
+        assert!(report.contains("运行环境来源"));
+        let c = check_bootstrap_source();
+        assert!(!c.name.is_empty());
+        assert!(!c.detail.is_empty());
+        // 无论环境如何，都不能把它标成 Fail（这是提示性检查，不是致命错误）。
+        assert_ne!(c.status, CheckStatus::Fail);
     }
 }

@@ -8,6 +8,13 @@
 > （`cargo metadata` 报 `invalid leading zero in patch version number`）。自 0.10.1 起
 > 小更新走合法 semver 的 patch +1。
 
+## [0.10.4] - 2026-12-18
+
+### 新增
+
+- `doctor` 增加 **运行环境来源** 自检：读取 `$PREFIX/etc/moxsh-release` 的 `MOXSH_BOOTSTRAP=1` 标记，确认宿主用的是 moxsh 自研 bootstrap（体积小、国内源、noexec 根治），而非体积大/国内下载易失败/Android 10+ 私有目录残留的 Termux 官方包。旧包给出升级建议，不误报为致命错误。与 moxsh-terminal 1.3.0 纯自研 bootstrap 升级同步。
+- 新增对应单测，报告可直接贴 issue。
+
 ## [0.10.3] - 2026-12-12
 
 ### 新增

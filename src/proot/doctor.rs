@@ -289,6 +289,80 @@ fn check_bootstrap_source() -> Check {
     }
 }
 
+/// GPU 设备节点自检：探测 /dev/dri 下的 DRM render 节点（card*/renderD*），
+/// 判断容器/X11 画面能否拿到硬件加速。纯只读、不引入依赖。
+/// Android/Termux 默认不暴露 /dev/dri，按 Unknown 处理而非 Fail——纯终端用法
+/// 根本用不到 GPU，不把它误报为致命错误。
+fn check_gpu_dri() -> Check {
+    let dri = Path::new("/dev/dri");
+    match fs::read_dir(dri) {
+        Ok(entries) => {
+            let mut cards = Vec::new();
+            let mut renders = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("renderD") {
+                    renders.push(name.to_string());
+                } else if name.starts_with("card") {
+                    cards.push(name.to_string());
+                }
+            }
+            if !renders.is_empty() {
+                Check {
+                    name: "GPU /dev/dri",
+                    status: CheckStatus::Ok,
+                    detail: format!("DRM render 节点可用：{}（可硬件加速）", renders.join(", ")),
+                    fix: None,
+                }
+            } else if !cards.is_empty() {
+                Check {
+                    name: "GPU /dev/dri",
+                    status: CheckStatus::Warn,
+                    detail: format!(
+                        "仅有 card 节点 {}，无 renderD 节点（硬件加速可能受限）",
+                        cards.join(", ")
+                    ),
+                    fix: Some("确认 DRM 驱动已加载；容器内用 GPU 需把 /dev/dri bind 进容器"),
+                }
+            } else {
+                Check {
+                    name: "GPU /dev/dri",
+                    status: CheckStatus::Warn,
+                    detail: "/dev/dri 存在但无 card/renderD 节点".into(),
+                    fix: Some("加载 DRM 内核驱动（i915/amdgpu/panfrost 等）后重试"),
+                }
+            }
+        }
+        Err(_) => Check {
+            name: "GPU /dev/dri",
+            status: CheckStatus::Unknown,
+            detail: "/dev/dri 不存在（常见：Termux/Android 不向容器暴露 GPU 设备节点）".into(),
+            fix: Some("需要硬件加速时，确保宿主暴露 /dev/dri 并 bind 进容器（见 docs/x11-display.md）；纯软件渲染可忽略"),
+        },
+    }
+}
+
+/// X11 DISPLAY 自检：容器画面经 Termux:X11 / Xvfb 回传宿主时依赖 DISPLAY。
+/// 只读环境变量，不误报 Fail——未设置对纯终端用法是正常的，只在跑图形界面
+/// 时才需要，修复建议指向 docs/x11-display.md。
+fn check_x11_display() -> Check {
+    match env::var("DISPLAY") {
+        Ok(d) if !d.is_empty() => Check {
+            name: "X11 DISPLAY",
+            status: CheckStatus::Ok,
+            detail: format!("DISPLAY={}（容器 X11 画面可回传宿主）", d),
+            fix: None,
+        },
+        _ => Check {
+            name: "X11 DISPLAY",
+            status: CheckStatus::Warn,
+            detail: "未设置 DISPLAY（纯终端用法正常；跑图形界面才需要）".into(),
+            fix: Some("用 Termux:X11 时 export DISPLAY=:0；或用 Xvfb :99 后 export DISPLAY=:99，详见 docs/x11-display.md"),
+        },
+    }
+}
+
 /// 执行全部检查，返回报告文本（可直接贴 issue）。
 pub fn run(root: &Path) -> String {
     let checks = [
@@ -300,6 +374,8 @@ pub fn run(root: &Path) -> String {
         check_shell(),
         check_plugin_trust(),
         check_bootstrap_source(),
+        check_gpu_dri(),
+        check_x11_display(),
     ];
     let mut out = String::from("# mox-proot doctor 体检报告\n\n");
     for c in &checks {
@@ -379,5 +455,22 @@ mod tests {
         assert!(!c.detail.is_empty());
         // 无论环境如何，都不能把它标成 Fail（这是提示性检查，不是致命错误）。
         assert_ne!(c.status, CheckStatus::Fail);
+    }
+
+    #[test]
+    fn doctor_reports_gpu_and_x11_checks() {
+        // GPU / DISPLAY 两项都必须出现在报告中；不假设运行环境一定有 /dev/dri
+        // 或 DISPLAY，只验证结构完整、且都不误报为致命错误。
+        let report = run(Path::new("/nonexistent-mox-proot-root"));
+        assert!(report.contains("GPU /dev/dri"));
+        assert!(report.contains("X11 DISPLAY"));
+        let gpu = check_gpu_dri();
+        assert!(!gpu.name.is_empty());
+        assert!(!gpu.detail.is_empty());
+        assert_ne!(gpu.status, CheckStatus::Fail);
+        let x11 = check_x11_display();
+        assert!(!x11.name.is_empty());
+        assert!(!x11.detail.is_empty());
+        assert_ne!(x11.status, CheckStatus::Fail);
     }
 }

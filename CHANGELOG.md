@@ -8,6 +8,18 @@
 > （`cargo metadata` 报 `invalid leading zero in patch version number`）。自 0.10.1 起
 > 小更新走合法 semver 的 patch +1。
 
+## [0.10.4.0100] - 2026-12-20
+
+> 第四段 `0100` 表示本轮为**大改**升级（在 0.10.4 后追加，历史版本不回退）。
+> Cargo 的 semver 仅接受三段版本号（`cargo check` 报 `unexpected character '.' after
+> patch version number`），故 `Cargo.toml` / `Cargo.lock` 仍声明 `0.10.4`；四段
+> `0.10.4.0100` 用于 CHANGELOG、README 与发布 tag `v0.10.4.0100`。
+
+### 新增
+
+- **X11 容器内画面实操配置**：[docs/x11-display.md](docs/x11-display.md) 补充在 PROOT 容器内跑 XFCE / LXQt 并经 Termux:X11（`host` 后端）或 Xvfb + VNC / noVNC（`vnc`/`novnc` 后端）回传宿主显示的完整可复制命令链，含 `plan` 核对、`recipe apply` 装桌面、`-b` 绑定 X11 socket 等真实步骤；新增「故障排查」表（黑屏 / 无信号 / VNC 不动 / GPU 软件渲染 / 认证失败 / 中文乱码 / 无法打开 display / noVNC 403）。
+- **`doctor` 自检增强**：新增 `/dev/dri` DRM render 节点探测（GPU 硬件加速可用性）与 `DISPLAY` 环境变量检查（X11 画面回传前置条件），均为只读、不引入依赖、不误报致命错误；纯终端用法不受影响，并补对应单测。
+
 ## [0.10.4] - 2026-12-18
 
 ### 新增

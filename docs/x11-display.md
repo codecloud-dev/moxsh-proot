@@ -156,3 +156,100 @@ warnings[]}`，无 ANSI、可直接被脚本解析。
   - `detach` 按会话文件里的 PID 发 SIGTERM，长时间后若 PID 被系统复用存在
     误杀风险（未记录进程启动时间）；建议 attach 后尽快 detach；
   - `capture` 不经引擎翻译路径，输出路径是**宿主**路径，App 需按宿主文件系统读写。
+
+## 7. 实操：在 PROOT 容器里跑 XFCE / LXQt 并显示到宿主
+
+> 本节给出**可直接复制**的命令链。所有 `mox-proot display plan` 都能离线看，
+> 真正执行前先 `plan` 一遍核对 env / 绑定 / 命令，再 `attach`。
+> `<rootfs>` 统一指 `~/.mox-proot/containers/ubuntu/rootfs`（换成你自己的容器）。
+
+### 7.1 方案 A：Termux:X11（host 后端，延迟最低、GPU 由宿主 X server 处理）
+
+**宿主侧（Termux）**——先装 companion App 与包，再起 X server：
+
+```sh
+pkg install termux-x11 x11-xkb-utils        # 另需从 GitHub/F-Droid 安装 Termux:X11 App
+termux-x11 :0 &                             # 启动 X server（也可在 App 里点启动）
+export DISPLAY=:0
+xdpyinfo -display :0 >/dev/null && echo "X server 已就绪"   # 验证，失败看第 8 节
+```
+
+**生成 plan（核对绑定/命令）**：
+
+```sh
+mox-proot display plan --backend host --rootfs <rootfs> --xauth ~/.Xauthority.mox
+# 要看机器可解析的完整字段：
+mox-proot display plan --backend host --rootfs <rootfs> --xauth ~/.Xauthority.mox --json
+```
+
+**进容器跑桌面**（等价于 plan 里的 `env` + `commands`；`-b` 把 X11 socket 绑进容器）：
+
+```sh
+mox-proot -R <rootfs> -0 \
+  -b /tmp/.X11-unix:/tmp/.X11-unix \
+  -w /root -- env DISPLAY=:0 XAUTHORITY=/root/.Xauthority.mox startxfce4
+# LXQt 换成：startlxqt
+```
+
+首次进容器前先装桌面（任选其一，二选一即可）：
+
+```sh
+# 走配方（推荐，自动装中文字体/输入法）
+mox-proot-distro recipe apply xfce ubuntu        # LXQt: recipe apply lxqt ubuntu
+# 或容器内手动 apt：
+mox-proot -R <rootfs> -0 -- apt install -y xfce4 dbus-x11 xauth
+```
+
+> **安全提醒**：`host` 后端共享 `/tmp/.X11-unix` 等同交出宿主 X server 的全局
+> 输入监听能力。务必带 `--xauth` 用独立 cookie，且不要在不信任的容器里用。
+> 用完 `mox-proot display detach --backend host` 回收宿主进程。
+
+### 7.2 方案 B：Xvfb + VNC（隔离好，不碰宿主 X server）
+
+**容器内**起 Xvfb 与桌面（PRoot 共享宿主网络，端口直接可见）：
+
+```sh
+# 容器内执行（经 proot）：
+Xvfb :99 -screen 0 1280x720x24 -nolisten tcp &
+export DISPLAY=:99
+dbus-launch startxfce4 &        # LXQt: startlxqt
+```
+
+**生成 plan 并 attach**（plan 给出容器内 `Xvfb`/`x11vnc` 命令与访问地址）：
+
+```sh
+mox-proot display plan --backend vnc --rootfs <rootfs>
+mox-proot display attach --backend vnc --rootfs <rootfs> --vnc-passwd <你的密码>
+# 容器内的 x11vnc（由 plan 给出）：
+#   x11vnc -display :99 -rfbport 5900 -forever -shared -rfbauth <passwd>
+# 宿主用 VNC Viewer 连 127.0.0.1:5900
+```
+
+**noVNC（浏览器打开）**：在 vnc 之上多一层 websockify：
+
+```sh
+mox-proot display plan --backend novnc --rootfs <rootfs> --vnc-passwd <你的密码>
+mox-proot display attach --backend novnc --rootfs <rootfs> --vnc-passwd <你的密码>
+# 浏览器打开 http://127.0.0.1:36080/vnc.html
+```
+
+缺二进制时 `attach` 会报 `ERR_MISSING_BINARY` 并给安装指引（不要假装成功）：
+容器缺 `Xvfb`/`x11vnc` → `apt install xvfb x11vnc` 或 Termux
+`pkg install xorg-server-xvfb x11vnc`；缺 `websockify` → `pkg install websockify`。
+
+## 8. 故障排查
+
+| 现象 | 常见原因 | 处理 |
+| :--- | :--- | :--- |
+| **全黑 / 无信号**（宿主 X server 已起） | 容器没拿到 `DISPLAY` 或 socket 没绑进容器 | 确认 `DISPLAY=:0` 已传入；`-b /tmp/.X11-unix:/tmp/.X11-unix` 必须加；`xdpyinfo -display :0` 在宿主先验证 |
+| **黑屏但 VNC 能连上** | Xvfb 起了但桌面会话没起，或没等 Xvfb 就绪 | 先 `xdpyinfo -display :99` 确认；再 `dbus-launch startxfce4`；把 Xvfb 启动与桌面启动分开，等 Xvfb 就绪再起桌面 |
+| **x11vnc 连上后画面不动 / 鼠标无响应** | `-localhost` 只绑回环却从别的设备连；或没加 `-shared` | 本机连 `127.0.0.1:5900`；远端必须叠 SSH 隧道 `ssh -N -L 5900:127.0.0.1:5900 user@host`；多客户端加 `-shared` |
+| **GPU 加速失效 / 画面卡顿（软件渲染）** | 容器没暴露 `/dev/dri`，或只有 card 节点无 renderD | `mox-proot-distro doctor` 看「GPU /dev/dri」项；宿主暴露 `/dev/dri` 并 `-b /dev/dri:/dev/dri` 进容器；确认 DRM 驱动（i915/amdgpu/panfrost）已加载；Termux/Android 通常无 GPU 节点，属正常限制 |
+| **认证失败 / `XAUTHORITY` 报错** | 未生成 cookie，或 cookie 文件权限过宽 | 用 `--xauth` 让 plan 生成 `xauth generate` 命令，cookie 文件收紧 `chmod 600`；临时排错可（不推荐）`xhost +local:` 后立即恢复 |
+| **中文乱码 / 方块字** | 容器缺 locale 或缺中文字体 | 容器内 `locale-gen zh_CN.UTF-8`；配方装 Noto CJK / 文泉驿；`export LANG=zh_CN.UTF-8 DISPLAY=:0`；`mox-proot-distro env <id>` 预览注入的环境 |
+| **容器里跑不了桌面：报 `cannot open display`** | `DISPLAY` 指向的 server 在宿主而非容器内可见 | host 后端必须绑 X11 socket；vnc 后端用 `:99`（Xvfb 在容器内）；两者不要混用 display 号 |
+| **noVNC 页面 403 / 空白** | websockify 未启动或 `--web` 路径不对；明文仅限本机 | 确认 `websockify 36080 127.0.0.1:5900 --web /usr/share/novnc` 已跑；只本机/SSH 隧道访问，勿绑 `0.0.0.0` |
+
+> 排错时先跑 `mox-proot-distro doctor`：新增的「GPU /dev/dri」与「X11 DISPLAY」两项
+> 能快速区分是环境缺 GPU 节点、还是单纯没设 `DISPLAY`。两项均为提示性检查，
+> 不会把纯终端用法误报为致命错误。

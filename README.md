@@ -29,6 +29,8 @@
 
 <p align="center"><a href="README.md">中文</a> · <a href="README.en.md">English</a></p>
 
+> 当前版本：**v0.10.4.0100**（2026-12-20，X11 容器内画面 + GPU 自检）。Cargo 的 semver 仅接受三段版本号，`Cargo.toml`/`Cargo.lock` 仍声明 `0.10.4`；四段号用于 CHANGELOG 与发布 tag `v0.10.4.0100`。
+
 <p align="center"><b>⭐ 如果 mox-proot 对你有用，欢迎点个 <a href="https://mox-site.pages.dev/go?r=moxsh-proot">Star</a> —— 它能让更多人在手机上、在容器里用上顺滑的 Linux!</b></p>
 
 ## 品牌字标
@@ -321,6 +323,7 @@ cargo build --release
 ## 📖 文档
 
 - [用法手册](docs/usage.md) —— 选项面、子命令、钩子、构建与验证
+- [容器 X11 画面回传宿主 GUI](docs/x11-display.md) —— 在 PROOT 容器里跑 XFCE/LXQt 并经 Termux:X11 / Xvfb 显示到宿主，含故障排查表
 - [TUI 简笔画图册](docs/tui-showcase.md) —— 六个标签页 + 欢迎屏 + 惊喜三件套的 ASCII 示意图
 - [路线图决策记录](docs/roadmap.md) —— 里程碑与设计取舍
 

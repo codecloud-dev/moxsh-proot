@@ -2911,9 +2911,11 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
+            let mut req = String::new();
             if let Ok((mut s, _)) = listener.accept() {
                 let mut buf = [0u8; 4096];
-                let _ = s.read(&mut buf);
+                let n = s.read(&mut buf).unwrap_or(0);
+                req = String::from_utf8_lossy(&buf[..n]).into_owned();
                 // 与真实后端一致：清单 + 服务端 Ed25519 签名行（签名对应上面两行 + \n）。
                 // 签名取自 redeem::testkit 单一来源，避免硬编码串与夹具漂移。
                 let body = format!(
@@ -2928,6 +2930,7 @@ mod tests {
                 let _ = s.write_all(resp.as_bytes());
                 let _ = s.flush();
             }
+            req
         });
         let root =
             std::env::temp_dir().join(format!("mox-proot-redeem-status-{}", std::process::id()));
@@ -2938,7 +2941,22 @@ mod tests {
         );
         let out = proot_distro(&["redeem", "status"], &root);
         std::env::remove_var(redeem::ENTITLEMENT_API_ENV);
-        handle.join().unwrap();
+        let req = handle.join().unwrap();
+        assert!(
+            req.starts_with("GET /entitlement/check HTTP/1.1\r\n"),
+            "{}",
+            req
+        );
+        assert!(
+            req.to_ascii_lowercase().contains("authorization: bearer "),
+            "{}",
+            req
+        );
+        assert!(
+            !req.to_ascii_lowercase().contains("device_token"),
+            "{}",
+            req
+        );
         assert!(out.contains("已联网刷新"), "应报告联网刷新：{}", out);
         assert!(out.contains("proot-pro"));
         assert!(out.contains("mox-proot-plus"));

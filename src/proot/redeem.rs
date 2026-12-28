@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::proot::backend;
+use crate::proot::fan::StateGuard;
 use crate::proot::{ProotError, ProotResult};
 
 /// 授权缓存签名验证公钥（Ed25519）。私钥仅在服务端，客户端只验签。
@@ -153,15 +154,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-/// 随机 state（pid ^ 纳秒，十六进制；防回调伪造/串话）。
-fn make_state() -> String {
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{:x}{:x}", std::process::id(), t)
 }
 
 // ============================ 设备身份（device.toml） ============================
@@ -358,17 +350,36 @@ pub struct SignatureInfo {
     pub sig: String,
 }
 
-/// 联网拉取本机全部授权：`GET <api>?device_token=<hex>` → 逐行解析 `ok <pid> <tier> <exp>`，
-/// 末尾可选 `sig [<keyId>] <base64>` 为服务端 Ed25519 签名。
+/// 联网拉取本机全部授权：`GET <api>`（设备令牌走 `Authorization: Bearer` 头）→
+/// 逐行解析 `ok <pid> <tier> <exp>`，末尾可选 `sig [<keyId>] <base64>` 为服务端 Ed25519 签名。
 /// 404（无授权）是正常空态，返回空列表而非错误。返回 `(授权列表, 签名信息)`。
 pub fn fetch_entitlements(token: &str) -> ProotResult<(Vec<Entitlement>, Option<SignatureInfo>)> {
-    let api = entitlement_api();
-    let url = format!("{}?device_token={}", api, token.trim());
+    fetch_entitlements_from(&entitlement_api(), token)
+}
+
+/// 可单测的请求实现：令牌只进 Authorization 头，不进 URL/query，避免访问日志与代理留存凭据。
+fn fetch_entitlements_from(
+    api: &str,
+    token: &str,
+) -> ProotResult<(Vec<Entitlement>, Option<SignatureInfo>)> {
+    let tok = token.trim();
+    if tok.is_empty()
+        || !tok
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ProotError::InvalidArg(
+            "设备令牌格式非法，已取消授权查询".to_string(),
+        ));
+    }
+    let auth = format!("Authorization: Bearer {}", tok);
     let out = Command::new("curl")
         .args(["-sS", "--connect-timeout", "10", "--max-time", "20"])
-        .arg(&url)
+        .args(["-H", &auth])
         .arg("-w")
         .arg("\n%{http_code}")
+        .arg("--")
+        .arg(api)
         .output()
         .map_err(ProotError::Io)?;
     if !out.status.success() {
@@ -610,7 +621,7 @@ pub fn refresh_ents(root: &Path) -> ProotResult<Vec<Entitlement>> {
 /// 由绑定页 URL 拼出带回环 redirect + state + 设备参数的 URL。
 /// `page` 形如 `https://site/bind.html`；拼成
 /// `https://site/bind.html?redirect=..&state=..&device_token=..&name=..&platform=..`
-/// （page 已带 query 则用 `&` 续）。
+/// （page 已带 query 则用 `&` 续；绑定页协议需与页面侧保持一致）。
 pub fn build_bind_url(
     page: &str,
     loopback: &str,
@@ -676,9 +687,9 @@ fn success_html() -> String {
         .to_string()
 }
 
-/// 在已绑定的 listener 上等待一次回环回调，校验 state，确认绑定成功。
+/// 在已绑定的 listener 上等待一次回环回调，校验并消费 state，确认绑定成功。
 /// `listener` 须已 `bind`（调用方先用它拿 port 拼 redirect）。
-pub fn await_bind(listener: &TcpListener, expect_state: &str) -> ProotResult<()> {
+pub fn await_bind_with_guard(listener: &TcpListener, guard: &mut StateGuard) -> ProotResult<()> {
     listener.set_nonblocking(true).map_err(ProotError::Io)?;
     let deadline = Instant::now() + LOOPBACK_TIMEOUT;
     let mut stream = loop {
@@ -704,7 +715,7 @@ pub fn await_bind(listener: &TcpListener, expect_state: &str) -> ProotResult<()>
     let _ = stream.flush();
 
     match parse_ok_callback(&req) {
-        Some((_, state)) if state == expect_state => Ok(()),
+        Some((_, state)) if guard.consume(&state) => Ok(()),
         Some(_) => Err(ProotError::InvalidArg(
             "回环 state 不匹配，已取消".to_string(),
         )),
@@ -712,6 +723,11 @@ pub fn await_bind(listener: &TcpListener, expect_state: &str) -> ProotResult<()>
             "回环请求里没有有效绑定确认".to_string(),
         )),
     }
+}
+
+/// [`await_bind_with_guard`] 的兼容包装：按调用方提供的期望 state 构造一次性 guard。
+pub fn await_bind(listener: &TcpListener, expect_state: &str) -> ProotResult<()> {
+    await_bind_with_guard(listener, &mut StateGuard::from_expected(expect_state))
 }
 
 /// [`login`] 的结果：设备信息 + 实际打开的绑定页 URL（浏览器唤起失败时 CLI 需
@@ -729,18 +745,18 @@ pub fn login(root: &Path) -> ProotResult<BindOutcome> {
     let dev = ensure_device(root)?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(ProotError::Io)?;
     let port = listener.local_addr().map_err(ProotError::Io)?.port();
-    let state = make_state();
+    let mut guard = StateGuard::new()?;
     let loopback = format!("http://127.0.0.1:{}/done", port);
     let url = build_bind_url(
         &bind_page_url(),
         &loopback,
-        &state,
+        guard.state(),
         &dev.token,
         &dev.name,
         &dev.platform,
     );
     let opened = open_browser(&url); // 开浏览器（失败也继续等，用户可手动开 URL）
-    await_bind(&listener, &state)?;
+    await_bind_with_guard(&listener, &mut guard)?;
     Ok(BindOutcome {
         device: dev,
         url,
@@ -1261,5 +1277,94 @@ mod tests {
         });
         assert!(await_bind(&listener, "st-xyz").is_err());
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn await_bind_with_guard_consumes_state() {
+        let mut guard = StateGuard::new().unwrap();
+        let state = guard.state().to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let req = format!("GET /done?ok=1&state={} HTTP/1.1\r\n\r\n", state);
+        let req2 = req.clone();
+        let h1 = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf);
+        });
+        await_bind_with_guard(&listener, &mut guard).unwrap();
+        h1.join().unwrap();
+        let h2 = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(req2.as_bytes()).unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf);
+        });
+        assert!(await_bind_with_guard(&listener, &mut guard).is_err());
+        h2.join().unwrap();
+    }
+
+    // ---- 授权查询：设备令牌只走 Authorization 头，不进 URL ----
+    #[test]
+    fn fetch_entitlements_uses_bearer_header_not_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1];
+            while !req.ends_with(b"\r\n\r\n") {
+                if s.read(&mut buf).unwrap_or(0) == 0 {
+                    break;
+                }
+                req.push(buf[0]);
+            }
+            let body = format!(
+                "ok proot-pro pro 0\nsig {}\n",
+                crate::proot::redeem::testkit::SIG_PROOT_PRO
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes());
+            let _ = s.flush();
+            String::from_utf8_lossy(&req).into_owned()
+        });
+        let api = format!("http://127.0.0.1:{}/entitlement/check", addr.port());
+        let (ents, sig) =
+            fetch_entitlements_from(&api, "deadbeef0123456789abcdef01234567").unwrap();
+        let req = handle.join().unwrap();
+        assert!(
+            req.starts_with("GET /entitlement/check HTTP/1.1\r\n"),
+            "{}",
+            req
+        );
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("authorization: bearer deadbeef0123456789abcdef01234567\r\n"),
+            "{}",
+            req
+        );
+        assert!(
+            !req.to_ascii_lowercase().contains("device_token"),
+            "{}",
+            req
+        );
+        assert_eq!(ents.len(), 1);
+        assert_eq!(ents[0].product_id, "proot-pro");
+        assert_eq!(
+            sig.unwrap().sig,
+            crate::proot::redeem::testkit::SIG_PROOT_PRO
+        );
+    }
+
+    #[test]
+    fn fetch_entitlements_rejects_invalid_token() {
+        assert!(fetch_entitlements_from("http://127.0.0.1:1/x", "").is_err());
+        assert!(fetch_entitlements_from("http://127.0.0.1:1/x", "bad\r\nX-Inject: 1").is_err());
     }
 }

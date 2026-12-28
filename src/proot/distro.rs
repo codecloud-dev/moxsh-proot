@@ -20,7 +20,7 @@ use std::process::Command;
 
 use flate2::read::GzDecoder;
 
-use crate::crypto::sha256;
+use crate::crypto::Sha256Hasher;
 use crate::proot::console;
 use crate::proot::locale;
 use crate::proot::net;
@@ -1106,24 +1106,24 @@ pub fn verify_file_sha256(path: &Path, expected_hex: &str) -> ProotResult<()> {
     }
 }
 
-/// SHA-256 流式包装（crypto::sha256 是一次性接口，大文件需分块）。
+/// SHA-256 流式包装：逐块吸收中间态，内存占用与输入长度无关。
 struct Sha256Stream {
-    buf: Vec<u8>,
+    hasher: Sha256Hasher,
 }
 
 impl Sha256Stream {
     fn new() -> Sha256Stream {
-        Sha256Stream { buf: Vec::new() }
+        Sha256Stream {
+            hasher: Sha256Hasher::new(),
+        }
     }
 
     fn update(&mut self, data: &[u8]) {
-        self.buf.extend_from_slice(data);
+        self.hasher.update(data);
     }
 
     fn finalize_hex(self) -> String {
-        // 简单封装：M4 数据量为安装包级（<1GB），一次性算可接受；
-        // 真流式分块摘要（吸收中间态）在 M7 与 NEON 校验和一起做。
-        let digest = sha256(&self.buf);
+        let digest = self.hasher.finalize();
         digest.iter().map(|x| format!("{:02x}", x)).collect()
     }
 }
@@ -1335,6 +1335,7 @@ fn extract_tar_gz_checked(f: fs::File, dest: &Path) -> ProotResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::sha256;
 
     /// DNS 清洗：常规 CSV 正常解析、去重、截断到 3 个。
     #[test]
@@ -1456,6 +1457,7 @@ mod tests {
     }
 
     /// can_fit / 校验流程的纯逻辑部分：SHA-256 流包装与 crypto::sha256 一致。
+    /// 多块（跨 64 字节块边界 + >64KB）分次 update 也必须得到同一摘要。
     #[test]
     fn sha_stream_matches() {
         let mut s = Sha256Stream::new();
@@ -1465,6 +1467,36 @@ mod tests {
             let d = sha256(b"hello world");
             d.iter().map(|x| format!("{:02x}", x)).collect::<String>()
         });
+
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i * 31 + 7) as u8).collect();
+        let expected = {
+            let d = sha256(&data);
+            d.iter().map(|x| format!("{:02x}", x)).collect::<String>()
+        };
+        let mut s = Sha256Stream::new();
+        for chunk in data.chunks(65536) {
+            s.update(chunk);
+        }
+        assert_eq!(s.finalize_hex(), expected);
+    }
+
+    #[test]
+    fn verify_file_sha256_streaming_and_mismatch() {
+        let dir = std::env::temp_dir().join(format!("mox-proot-sha-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("blob.bin");
+        let data: Vec<u8> = (0..150_000u32).map(|i| (i * 17 + 3) as u8).collect();
+        fs::write(&path, &data).unwrap();
+        let hex = {
+            let d = sha256(&data);
+            d.iter().map(|x| format!("{:02x}", x)).collect::<String>()
+        };
+        assert!(verify_file_sha256(&path, &hex).is_ok());
+        assert!(matches!(
+            verify_file_sha256(&path, &"0".repeat(64)),
+            Err(ProotError::ChecksumMismatch { .. })
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// sha256 机制-1：SHA256SUMS 文本解析——标准两空格行提取 hex；

@@ -283,7 +283,7 @@ fn check_bootstrap_source() -> Check {
         Err(_) => Check {
             name: "运行环境来源",
             status: CheckStatus::Warn,
-            detail: format!("未找到自研标记 {}", release.display()).into(),
+            detail: format!("未找到自研标记 {}", release.display()),
             fix: Some("确认运行环境已由 moxsh-terminal 1.3.0+ 初始化"),
         },
     }

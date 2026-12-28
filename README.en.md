@@ -1,3 +1,5 @@
+> Status: ![runnable](https://img.shields.io/badge/status-runnable-3DDC84?style=flat-square)
+
 > **🌐 Canonical repository is on GitHub** — [`codecloud-dev/moxsh-proot`](https://mox-site.pages.dev/go?r=moxsh-proot) is the single source of truth: please file all issues and pull requests there. The [Gitee mirror](https://gitee.com/codecloud-dev/moxsh-proot) is a read-only copy synced hourly for faster access in mainland China.
 
 <p align="center">

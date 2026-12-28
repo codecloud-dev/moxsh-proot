@@ -88,13 +88,64 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// 随机 state（pid ^ 纳秒，十六进制；防回调伪造/串话）。
-fn make_state() -> String {
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{:x}{:x}", std::process::id(), t)
+/// 一次性回环 state：32 字节 CSPRNG（64 位 hex），校验通过后立即消费失效。
+/// 只保存在本次进程内存中，不落盘；消费后重复回调一律拒绝，防止重放。
+#[derive(Debug, Clone)]
+pub struct StateGuard {
+    state: String,
+    spent: bool,
+}
+
+impl StateGuard {
+    /// 生成强随机 state；系统随机数不可用时直接失败，绝不退化为时间/pid 弱随机。
+    pub fn new() -> ProotResult<Self> {
+        let mut bytes = [0u8; 32];
+        if !crate::crypto::random_bytes(&mut bytes) {
+            return Err(ProotError::InvalidArg(
+                "无法获取系统随机数，已取消本次回环".to_string(),
+            ));
+        }
+        let mut state = String::with_capacity(64);
+        for b in bytes {
+            state.push_str(&format!("{:02x}", b));
+        }
+        Ok(Self {
+            state,
+            spent: false,
+        })
+    }
+
+    /// 兼容既有 `await_code` / `await_bind` 签名：把调用方给定的 state 纳入一次性校验。
+    pub(crate) fn from_expected(state: &str) -> Self {
+        Self {
+            state: state.to_string(),
+            spent: false,
+        }
+    }
+
+    /// 当前待校验的 state。
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+
+    /// 严格比较并消费：无论匹配与否，调用一次后 guard 即失效。
+    pub fn consume(&mut self, candidate: &str) -> bool {
+        if self.spent {
+            return false;
+        }
+        self.spent = true;
+        fixed_time_eq(&self.state, candidate)
+    }
+}
+
+/// 定长无关的常量时间字符串比较，避免回调校验泄漏逐字节信息。
+fn fixed_time_eq(a: &str, b: &str) -> bool {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let mut diff = x.len() ^ y.len();
+    for i in 0..x.len().max(y.len()) {
+        diff |= (x.get(i).copied().unwrap_or(0) ^ y.get(i).copied().unwrap_or(0)) as usize;
+    }
+    diff == 0
 }
 
 // ============================ 令牌落盘（$MOX_ROOT/fan.toml） ============================
@@ -307,9 +358,12 @@ fn success_html() -> String {
         .to_string()
 }
 
-/// 在已绑定的 listener 上等待一次回环回调，校验 state，返回激活码。
+/// 在已绑定的 listener 上等待一次回环回调，校验并消费 [`StateGuard`]，返回激活码。
 /// `listener` 须已 `bind`（调用方先用它拿 port 拼 redirect）。
-pub fn await_code(listener: &TcpListener, expect_state: &str) -> ProotResult<String> {
+pub fn await_code_with_guard(
+    listener: &TcpListener,
+    guard: &mut StateGuard,
+) -> ProotResult<String> {
     listener.set_nonblocking(true).map_err(ProotError::Io)?;
     let deadline = Instant::now() + LOOPBACK_TIMEOUT;
     let mut stream = loop {
@@ -335,7 +389,7 @@ pub fn await_code(listener: &TcpListener, expect_state: &str) -> ProotResult<Str
     let _ = stream.flush();
 
     match parse_callback(&req) {
-        Some((code, state)) if state == expect_state => Ok(code),
+        Some((code, state)) if guard.consume(&state) => Ok(code),
         Some(_) => Err(ProotError::InvalidArg(
             "回环 state 不匹配，已取消".to_string(),
         )),
@@ -343,6 +397,11 @@ pub fn await_code(listener: &TcpListener, expect_state: &str) -> ProotResult<Str
             "回环请求里没有有效 code".to_string(),
         )),
     }
+}
+
+/// [`await_code_with_guard`] 的兼容包装：按调用方提供的期望 state 构造一次性 guard。
+pub fn await_code(listener: &TcpListener, expect_state: &str) -> ProotResult<String> {
+    await_code_with_guard(listener, &mut StateGuard::from_expected(expect_state))
 }
 
 /// [`login`] 的结果：档位 + 实际打开的专属页面 URL（浏览器唤起失败时 CLI 需
@@ -358,11 +417,11 @@ pub struct LoginOutcome {
 pub fn login(root: &Path) -> ProotResult<LoginOutcome> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(ProotError::Io)?;
     let port = listener.local_addr().map_err(ProotError::Io)?.port();
-    let state = make_state();
+    let mut guard = StateGuard::new()?;
     let loopback = format!("http://127.0.0.1:{}/done", port);
-    let url = build_fan_url(&fan_page_url(), &loopback, &state);
+    let url = build_fan_url(&fan_page_url(), &loopback, guard.state());
     let opened = open_browser(&url); // 开浏览器（失败也继续等，用户可手动开 URL）
-    let code = await_code(&listener, &state)?;
+    let code = await_code_with_guard(&listener, &mut guard)?;
     let tier = redeem(root, &code)?;
     Ok(LoginOutcome { tier, url, opened })
 }
@@ -549,5 +608,59 @@ mod tests {
         let err = await_code(&listener, "RIGHT").unwrap_err();
         assert!(matches!(err, ProotError::InvalidArg(_)));
         handle.join().unwrap();
+    }
+
+    // ---- CSPRNG state + 一次性消费 ----
+    #[test]
+    fn state_guard_is_64_hex_csprng() {
+        let a = StateGuard::new().unwrap();
+        let b = StateGuard::new().unwrap();
+        assert_eq!(a.state().len(), 64);
+        assert!(a.state().bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(a.state(), a.state().to_ascii_lowercase());
+        assert_ne!(a.state(), b.state(), "两次生成不得重复");
+    }
+
+    #[test]
+    fn state_guard_consumes_once_and_rejects_replay() {
+        let mut g = StateGuard::new().unwrap();
+        let expected = g.state().to_string();
+        assert!(!g.consume("wrong"));
+        assert!(!g.consume(&expected), "错误校验后 guard 即失效");
+        let mut g2 = StateGuard::new().unwrap();
+        let s2 = g2.state().to_string();
+        assert_eq!(s2.len(), 64);
+        assert!(g2.consume(&s2), "严格相等首次通过");
+        assert!(!g2.consume(&s2), "重放必须拒绝");
+        assert!(!g2.consume(""), "空串不得通过");
+    }
+
+    #[test]
+    fn await_code_with_guard_rejects_second_callback() {
+        let mut guard = StateGuard::new().unwrap();
+        let state = guard.state().to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let req = format!("GET /done?code=C.S&state={} HTTP/1.1\r\n\r\n", state);
+        let req2 = req.clone();
+        let h1 = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf);
+        });
+        assert_eq!(await_code_with_guard(&listener, &mut guard).unwrap(), "C.S");
+        h1.join().unwrap();
+        let h2 = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(req2.as_bytes()).unwrap();
+            let mut buf = [0u8; 256];
+            let _ = s.read(&mut buf);
+        });
+        assert!(
+            await_code_with_guard(&listener, &mut guard).is_err(),
+            "消费后的 state 不得再接受回调"
+        );
+        h2.join().unwrap();
     }
 }

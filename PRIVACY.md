@@ -17,7 +17,7 @@
 | 下载 rootfs / 发行版包与校验清单 | 官方源：`cdimage.ubuntu.com`、`us.lxd.images.canonical.com`、`kali.download`、`dl-cdn.alpinelinux.org`；国内清华 TUNA 镜像（`mirrors.tuna.tsinghua.edu.cn`）；`SHA256SUMS` | 纯文件下载，不携带账号/设备标识 |
 | 设备码登录（RFC 8628） | `POST /device/code`、`POST /device/token`，经官网 `https://mox-site.pages.dev` 进入账号服务 | 设备声明 5 字段（见 2.2） |
 | 设备绑定 | 本机 `127.0.0.1` 一次性回环 + 官网 `bind.html`（URL 带 `redirect` / `state` / `device_token` / `name` / `platform`）→ GitHub 登录 → `POST /devices/register` | 设备令牌与粗粒度设备描述 |
-| 兑换码 / 爱发电订单核销 | `POST /products/redeem`（登录态）、`GET /entitlement/check?device_token=...` | 兑换码或订单号 + 设备令牌 |
+| 兑换码 / 爱发电订单核销 | `POST /products/redeem`（登录态）、`GET /entitlement/check`（`Authorization: Bearer` 头携带设备令牌） | 兑换码或订单号 + 设备令牌 |
 | 粉丝码在线校验 | `POST /fan/verify` | HS256 签发的粉丝码 |
 | 容器网络探测 | 阿里公共 DNS `223.5.5.5:443`（TCP connect）、IPv6 `[2400:3200::1]:53`（UDP connect 建路由，**不发包**） | 无，仅连通性判定 |
 | 后端入口 | 客户端统一从 `backend.rs` 读取入口地址，环境变量可覆盖；文档不列具体候选域 | — |
@@ -67,7 +67,7 @@
 ### 2.5 兑换码 / 爱发电订单 / 授权缓存（`redeem.rs` / `products.ts`）
 
 - 买家在官网个人中心或兑换页用**兑换码**（形如 `PROOT-7K3M-9QP2-X4F8`）或**爱发电订单号 `out_trade_no`** 二选一，经 `POST /products/redeem` 把授权赋予指定设备。后端校验：订单真实已付且未核销、`device_token` 属于登录用户、兑换与核销走 D1 batch 原子化。
-- `mox redeem status` → `GET /entitlement/check?device_token=<hex>`（**无登录，token 即凭据**）联网拉取全部授权，响应是纯文本，一行一个 `ok <product_id> <tier> <exp_unix秒>`（`exp=0` 永久），并附服务端 **Ed25519 签名**（公钥内嵌客户端、只验签，私钥永不落客户端）。
+- `mox redeem status` → `GET /entitlement/check`（设备令牌放 `Authorization: Bearer` 头，**无登录，token 即凭据**）联网拉取全部授权，响应是纯文本，一行一个 `ok <product_id> <tier> <exp_unix秒>`（`exp=0` 永久），并附服务端 **Ed25519 签名**（公钥内嵌客户端、只验签，私钥永不落客户端）。
 - **本地缓存**：`entitlements.toml`（含 `fetched_at`）；超过 `ENTS_TTL_DAYS` 视为陈旧（门控显示锁定并提示刷新）；**有限期订阅**（`exp>0`，如 `proot-pro` 月度 30 天）即便缓存陈旧也按 `exp` 判定，离线仍能用到到期当天、过后立即失效。
 - 本地文件：`$MOX_ROOT/device.toml`（设备令牌）、`$MOX_ROOT/entitlements.toml`（授权缓存）、`$MOX_ROOT/fan.toml`（粉丝档位）。删 `device.toml` = 换设备，需重新绑定。
 - **不接收**：银行卡号、支付密码、支付账户凭据、爱发电账号密码。
@@ -180,7 +180,7 @@ rootfs 下载源站与国内镜像可能位于不同国家/地区；账号服务
 | Download rootfs / distro packages and checksum manifests | Official: `cdimage.ubuntu.com`, `us.lxd.images.canonical.com`, `kali.download`, `dl-cdn.alpinelinux.org`; mainland-China TUNA mirrors (`mirrors.tuna.tsinghua.edu.cn`); `SHA256SUMS` | Pure file download, no account/device identifier |
 | Device-code login (RFC 8628) | `POST /device/code`, `POST /device/token`, via the website `https://mox-site.pages.dev` into the account service | 5-field device claim (§2.2) |
 | Device binding | One-shot `127.0.0.1` loopback + website `bind.html` (URL carries `redirect` / `state` / `device_token` / `name` / `platform`) → GitHub login → `POST /devices/register` | Device token and coarse device description |
-| Redeem code / Afdian order reconciliation | `POST /products/redeem` (logged in), `GET /entitlement/check?device_token=...` | Redeem code or order number + device token |
+| Redeem code / Afdian order reconciliation | `POST /products/redeem` (logged in), `GET /entitlement/check` (device token in `Authorization: Bearer` header) | Redeem code or order number + device token |
 | Fan-code online verification | `POST /fan/verify` | HS256-signed fan code |
 | Container network probes | Ali DNS `223.5.5.5:443` (TCP connect), IPv6 `[2400:3200::1]:53` (UDP connect to establish a route, **no packet sent**) | None; connectivity only |
 | Backend entry | The client reads one entry from `backend.rs`, overridable by environment variables; candidate domains are not listed here | — |
@@ -228,7 +228,7 @@ Login identity comes from GitHub / Gitee OAuth (profile fields per the account s
 ### 2.5 Redeem codes / Afdian orders / entitlement cache (`redeem.rs` / `products.ts`)
 
 - In the website account centre or redeem page, a buyer uses either a **redeem code** (form `PROOT-7K3M-9QP2-X4F8`) or an **Afdian order number `out_trade_no`** to grant an entitlement to a chosen device via `POST /products/redeem`. The backend verifies the order is genuinely paid and unused, that `device_token` belongs to the logged-in user, and uses a D1 batch for atomic redemption.
-- `mox redeem status` → `GET /entitlement/check?device_token=<hex>` (**login-free, the token is the credential**) fetches all entitlements online; the response is plain text, one line per entitlement `ok <product_id> <tier> <exp_unix_seconds>` (`exp=0` = perpetual), plus a server **Ed25519 signature** (public key embedded in the client, verify-only; the private key never reaches the client).
+- `mox redeem status` → `GET /entitlement/check` (device token in the `Authorization: Bearer` header, **login-free, the token is the credential**) fetches all entitlements online; the response is plain text, one line per entitlement `ok <product_id> <tier> <exp_unix_seconds>` (`exp=0` = perpetual), plus a server **Ed25519 signature** (public key embedded in the client, verify-only; the private key never reaches the client).
 - **Local cache**: `entitlements.toml` (with `fetched_at`); older than `ENTS_TTL_DAYS` is considered stale (the gate shows a lock and asks for a refresh). **Fixed-term subscriptions** (`exp>0`, e.g. the 30-day `proot-pro` monthly) are judged by `exp` even when the cache is stale, so offline use lasts until the expiry day and stops immediately afterwards.
 - Local files: `$MOX_ROOT/device.toml` (device token), `$MOX_ROOT/entitlements.toml` (entitlement cache), `$MOX_ROOT/fan.toml` (fan tier). Deleting `device.toml` = switching device, requiring re-binding.
 - **Never received**: card numbers, payment passwords, payment-account credentials, Afdian account passwords.

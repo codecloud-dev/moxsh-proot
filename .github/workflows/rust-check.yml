@@ -18,6 +18,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/rust-check.yml"
   pull_request:
     paths:
@@ -28,6 +29,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/rust-check.yml"
   workflow_dispatch:
 
